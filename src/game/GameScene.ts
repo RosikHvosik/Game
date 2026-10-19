@@ -129,6 +129,9 @@ export class GameScene extends Phaser.Scene {
   private statsText!: Phaser.GameObjects.Text;
   private blockLabel!: Phaser.GameObjects.Text;
   private upgradeModalContainer: Phaser.GameObjects.Container | null = null;
+  private isPaused = false;
+  private pauseStartTime = 0;
+  private pauseModalContainer: Phaser.GameObjects.Container | null = null;
 
   // Управление
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -137,6 +140,8 @@ export class GameScene extends Phaser.Scene {
   private keyX!: Phaser.Input.Keyboard.Key;
   private keySpace!: Phaser.Input.Keyboard.Key;
   private keyShift!: Phaser.Input.Keyboard.Key;
+  private keyEsc!: Phaser.Input.Keyboard.Key;
+  private keyP!: Phaser.Input.Keyboard.Key;
   private key1!: Phaser.Input.Keyboard.Key;
   private key2!: Phaser.Input.Keyboard.Key;
   private key3!: Phaser.Input.Keyboard.Key;
@@ -222,17 +227,44 @@ export class GameScene extends Phaser.Scene {
       loop: true,
       callback: () => this.tickSecond(),
     });
+
+    // 7. Сброс состояния паузы
+    this.isPaused = false;
+    this.pauseStartTime = 0;
+    if (this.pauseModalContainer) {
+      this.pauseModalContainer.destroy();
+      this.pauseModalContainer = null;
+    }
+
+    // 8. Автоматическая пауза при потере фокуса вкладки браузера
+    const onBlur = () => {
+      if (!this.isPaused && !this.isLevelingUp && !this.transitioning && this.playerHP > 0) {
+        this.pauseGame();
+      }
+    };
+    this.game.events.on(Phaser.Core.Events.BLUR, onBlur);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.game.events.off(Phaser.Core.Events.BLUR, onBlur);
+    });
   }
 
   // ---------------------------------------------------------------
   // ОСНОВНОЙ ЦИКЛ ОБНОВЛЕНИЯ (каждый кадр)
   // ---------------------------------------------------------------
   update(time: number, delta: number): void {
-    if (this.isLevelingUp || this.playerHP <= 0 || this.transitioning) {
+    // Обработка клавиш паузы (ESC и P)
+    if (Phaser.Input.Keyboard.JustDown(this.keyEsc) || Phaser.Input.Keyboard.JustDown(this.keyP)) {
+      this.togglePause();
       return;
     }
 
-    const sec = delta / 1000;
+    // Если игра на паузе, в меню прокачки, игрок погиб или происходит переход зала — останавливаем логику!
+    if (this.isPaused || this.isLevelingUp || this.playerHP <= 0 || this.transitioning) {
+      return;
+    }
+
+    // Ограничиваем шаг времени максимум 50 мс для защиты от "телепортации" при лагах или выходе из сна
+    const sec = Math.min(delta / 1000, 0.05);
 
     // Сдвиг бесконечного пола синхронно с камерой
     this.floorTile.tilePositionX = this.cameras.main.scrollX;
@@ -276,14 +308,18 @@ export class GameScene extends Phaser.Scene {
     this.keySpace = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     this.keyShift = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
 
+    // Клавиши паузы
+    this.keyEsc = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    this.keyP = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.P);
+
     // Клавиши быстрого выбора навыков
     this.key1 = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ONE);
     this.key2 = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TWO);
     this.key3 = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.THREE);
 
-    // Ручной удар кликом мыши
+    // Ручной удар кликом мыши (только когда не на паузе и не в меню прокачки)
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      if (pointer.leftButtonDown() && !this.isLevelingUp) {
+      if (pointer.leftButtonDown() && !this.isLevelingUp && !this.isPaused) {
         this.manualSlash();
       }
     });
@@ -892,10 +928,214 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ================================================================
+  // СИСТЕМА ПАУЗЫ (PAUSE SYSTEM)
+  // ================================================================
+  public togglePause(): void {
+    // Нельзя ставить на паузу во время выбора навыка, смерти или перехода зала
+    if (this.isLevelingUp || this.playerHP <= 0 || this.transitioning) {
+      return;
+    }
+
+    if (this.isPaused) {
+      this.resumeGame();
+    } else {
+      this.pauseGame();
+    }
+  }
+
+  private pauseGame(): void {
+    if (this.isPaused) return;
+    this.isPaused = true;
+    this.pauseStartTime = performance.now();
+
+    const { width, height } = this.scale;
+
+    // Контейнер поверх всех игровых элементов (глубина 150)
+    this.pauseModalContainer = this.add.container(0, 0).setScrollFactor(0).setDepth(150);
+
+    // 1. Полупрозрачное тёмное полотно на весь экран (блокирует клики сквозь меню)
+    const backdrop = this.add.rectangle(width / 2, height / 2, width, height, 0x030712, 0.82)
+      .setInteractive();
+    this.pauseModalContainer.add(backdrop);
+
+    // 2. Центральная панель
+    const cardW = 600;
+    const cardH = 470;
+    const card = this.add.rectangle(width / 2, height / 2, cardW, cardH, 0x0f172a)
+      .setStrokeStyle(2, 0x38bdf8);
+    this.pauseModalContainer.add(card);
+
+    // 3. Заголовок
+    const title = this.add.text(width / 2, height / 2 - 185, '⏸  ИГРА НА ПАУЗЕ', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '32px',
+      color: '#facc15',
+      fontStyle: 'bold',
+      stroke: '#78350f',
+      strokeThickness: 5,
+    }).setOrigin(0.5);
+    this.pauseModalContainer.add(title);
+
+    const sub = this.add.text(width / 2, height / 2 - 146, 'Мир заморожен: враги, атаки и таймеры остановлены', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '14px',
+      color: '#94a3b8',
+    }).setOrigin(0.5);
+    this.pauseModalContainer.add(sub);
+
+    // 4. Сводка текущего забега
+    const statsBox = this.add.rectangle(width / 2, height / 2 - 82, cardW - 48, 64, 0x1e293b)
+      .setStrokeStyle(1, 0x334155);
+    this.pauseModalContainer.add(statsBox);
+
+    const min = Math.floor(this.stageTimer / 60);
+    const sec = this.stageTimer % 60;
+    const timeFormatted = `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+
+    const statsInfo = this.add.text(
+      width / 2,
+      height / 2 - 82,
+      `✦ Зал: ${this.stage}/${TOTAL_STAGES}   |   ⏳ Времени осталось: ${timeFormatted}   |   ❤️ HP: ${this.playerHP}/${this.playerMaxHP}\n` +
+      `⚡ Уровень: ${this.playerLevel}   |   💎 Кристаллов собрано: ${this.totalCrystals}   |   ⚔ Повержено стражей: ${this.kills}`,
+      {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '13px',
+        color: '#e2e8f0',
+        align: 'center',
+        lineSpacing: 5,
+      }
+    ).setOrigin(0.5);
+    this.pauseModalContainer.add(statsInfo);
+
+    // 5. Текущие дары и улучшения (Билд)
+    const skillsLabel = this.add.text(width / 2 - (cardW - 48) / 2, height / 2 - 28, 'Изученные божественные дары:', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '14px',
+      color: '#38bdf8',
+      fontStyle: 'bold',
+    }).setOrigin(0, 0.5);
+    this.pauseModalContainer.add(skillsLabel);
+
+    const skillsBox = this.add.rectangle(width / 2, height / 2 + 42, cardW - 48, 105, 0x1e293b)
+      .setStrokeStyle(1, 0x334155);
+    this.pauseModalContainer.add(skillsBox);
+
+    const skillsText = this.add.text(
+      width / 2 - (cardW - 72) / 2,
+      height / 2 + 3,
+      this.getActiveSkillsList(),
+      {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '13px',
+        color: '#cbd5e1',
+        lineSpacing: 6,
+      }
+    );
+    this.pauseModalContainer.add(skillsText);
+
+    // 6. Большая кнопка "ПРОДОЛЖИТЬ"
+    const btnW = 300;
+    const btnH = 46;
+    const btnY = height / 2 + 155;
+
+    const resumeBtnBg = this.add.rectangle(width / 2, btnY, btnW, btnH, 0x15803d)
+      .setStrokeStyle(2, 0x4ade80)
+      .setInteractive({ useHandCursor: true });
+
+    const resumeBtnText = this.add.text(width / 2, btnY, '▶  ПРОДОЛЖИТЬ  (ESC / P)', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '16px',
+      color: '#ffffff',
+      fontStyle: 'bold',
+    }).setOrigin(0.5);
+
+    resumeBtnBg.on('pointerover', () => {
+      resumeBtnBg.setFillStyle(0x16a34a);
+      resumeBtnBg.setStrokeStyle(2.5, 0xfacc15);
+      resumeBtnText.setColor('#fef08a');
+    });
+
+    resumeBtnBg.on('pointerout', () => {
+      resumeBtnBg.setFillStyle(0x15803d);
+      resumeBtnBg.setStrokeStyle(2, 0x4ade80);
+      resumeBtnText.setColor('#ffffff');
+    });
+
+    resumeBtnBg.on('pointerdown', () => {
+      this.resumeGame();
+    });
+
+    // Подсказка под кнопкой
+    const bottomHint = this.add.text(width / 2, height / 2 + 204, 'Нажмите ESC или P в любой момент для возврата', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '12px',
+      color: '#64748b',
+    }).setOrigin(0.5);
+
+    this.pauseModalContainer.add([resumeBtnBg, resumeBtnText, bottomHint]);
+  }
+
+  private resumeGame(): void {
+    if (!this.isPaused) return;
+
+    // Рассчитываем длительность паузы
+    const pausedDuration = Math.max(0, performance.now() - this.pauseStartTime);
+
+    // Сдвигаем временные метки кулдаунов оружия и урона, чтобы предотвратить мгновенный шквал атак
+    this.lastSwordTime += pausedDuration;
+    this.lastAuraTick += pausedDuration;
+    this.lastSmiteTime += pausedDuration;
+    this.lastDamageTime += pausedDuration;
+
+    for (const enemy of this.enemies) {
+      enemy.lastHitTime += pausedDuration;
+      enemy.lastOrbHitTime += pausedDuration;
+    }
+
+    // Закрываем модальное окно паузы
+    if (this.pauseModalContainer) {
+      this.pauseModalContainer.destroy();
+      this.pauseModalContainer = null;
+    }
+
+    this.isPaused = false;
+  }
+
+  private getActiveSkillsList(): string {
+    const skillNames: Record<string, string> = {
+      sword: '🗡 Меч',
+      orbs: '🔮 Сферы Света',
+      aura: '⚡ Аура Света',
+      smite: '🌩 Кара Небес',
+      boots: '👟 Крылья Свободы',
+      heart: '💖 Сердце Смертного',
+      magnet: '🧲 Магнит Света',
+    };
+
+    const entries = Object.entries(this.skills)
+      .filter(([_, lvl]) => lvl > 0)
+      .map(([id, lvl]) => `${skillNames[id] || id}: ур. ${lvl}`);
+
+    if (entries.length === 0) {
+      return 'Пока нет полученных улучшений.';
+    }
+
+    const lines: string[] = [];
+    for (let i = 0; i < entries.length; i += 2) {
+      if (entries[i + 1]) {
+        lines.push(`${entries[i].padEnd(28)}  |   ${entries[i + 1]}`);
+      } else {
+        lines.push(entries[i]);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  // ================================================================
   // ТАЙМЕР ЗАЛА И ПЕРЕХОДЫ
   // ================================================================
   private tickSecond(): void {
-    if (this.isLevelingUp || this.playerHP <= 0 || this.transitioning) return;
+    if (this.isPaused || this.isLevelingUp || this.playerHP <= 0 || this.transitioning) return;
 
     this.stageTimer--;
     const min = Math.floor(this.stageTimer / 60);
@@ -1045,11 +1285,42 @@ export class GameScene extends Phaser.Scene {
       fontStyle: 'bold',
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(40);
 
-    // 5. Подсказка снизу
+    // 5. Кнопка "ПАУЗА" в верхней панели
+    const pauseBtnBg = this.add.rectangle(width - 210, 37, 96, 24, 0x1e293b)
+      .setStrokeStyle(1, 0x475569)
+      .setScrollFactor(0)
+      .setDepth(41)
+      .setInteractive({ useHandCursor: true });
+
+    const pauseBtnText = this.add.text(width - 210, 37, '⏸ ПАУЗА', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '12px',
+      color: '#cbd5e1',
+      fontStyle: 'bold',
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(42);
+
+    pauseBtnBg.on('pointerover', () => {
+      pauseBtnBg.setFillStyle(0x334155);
+      pauseBtnBg.setStrokeStyle(1.5, 0x38bdf8);
+      pauseBtnText.setColor('#38bdf8');
+    });
+
+    pauseBtnBg.on('pointerout', () => {
+      pauseBtnBg.setFillStyle(0x1e293b);
+      pauseBtnBg.setStrokeStyle(1, 0x475569);
+      pauseBtnText.setColor('#cbd5e1');
+    });
+
+    pauseBtnBg.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      pointer.event.stopPropagation();
+      this.togglePause();
+    });
+
+    // 6. Подсказка снизу
     this.add.text(
       width / 2,
       height - 12,
-      'WASD / Стрелки — бег  |  ПРОБЕЛ / Клик — удар  |  X / SHIFT — блок (-70% урона)',
+      'WASD / Стрелки — бег  |  ПРОБЕЛ / Клик — удар  |  X / SHIFT — блок (-70%)  |  ESC / P — пауза',
       {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '12px',
