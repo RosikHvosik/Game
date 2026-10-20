@@ -65,8 +65,9 @@ export class GameOverScene extends Phaser.Scene {
     }
 
     // Статистика
+    const scoreStr = this.resultData.score !== undefined ? `  |  ⭐ Очки: ${this.resultData.score}` : '';
     this.add.text(width / 2, height * 0.60,
-      `Залов пройдено: ${this.resultData.roomsCleared} / 4\nУровень Принца: ${this.resultData.level}  |  Кристаллов: ${this.resultData.crystals}\nСтражей побеждено: ${this.resultData.kills}`, {
+      `Фаз пройдено: ${this.resultData.roomsCleared} / 3\nУровень Принца: ${this.resultData.level}  |  Кристаллов: ${this.resultData.crystals}${scoreStr}\nСтражей повержено: ${this.resultData.kills}`, {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '20px',
       color: '#e2e8f0',

@@ -6,4 +6,5 @@ export interface GameOverData {
   victory: boolean;
   level: number;
   crystals: number;
+  score?: number;
 }

@@ -6,7 +6,48 @@ import { GameOverData } from './types';
 // ================================================================
 
 const STAGE_DURATION_SEC = 60; // Длительность одного зала в секундах
-const TOTAL_STAGES = 3;        // 3 зала нарастающей сложности до Победы
+const TOTAL_STAGES = 3;        // 3 фазы до Победы
+
+// Целевые очки для быстрого перехода между фазами (для быстрой проверки)
+const STAGE_1_TARGET_SCORE = 50;  // Фаза 1 -> Фаза 2: 50 очков (~8-10 сек игры)
+const STAGE_2_TARGET_SCORE = 150; // Фаза 2 -> Фаза 3: 150 очков (~20 сек игры)
+const STAGE_3_TARGET_SCORE = 300; // Фаза 3 -> Победа: 300 очков или по таймеру
+
+interface StageInfo {
+  name: string;
+  badge: string;
+  subtitle: string;
+  color: string;
+  stroke: string;
+  floorTint: number;
+}
+
+const STAGES_INFO: Record<number, StageInfo> = {
+  1: {
+    name: 'ФАЗА 1: ПРОБУЖДЕНИЕ ПРИНЦА',
+    badge: 'ФАЗА 1/3: ПРОБУЖДЕНИЕ',
+    subtitle: '🎯 Цель: 50 очков для вызова Фазы 2 (собирайте кристаллы и бейте стражей)',
+    color: '#38bdf8',
+    stroke: '#0369a1',
+    floorTint: 0xffffff,
+  },
+  2: {
+    name: '⚡ ВНИМАНИЕ: ФАЗА 2 — ВОССТАНИЕ НЕБЕС! ⚡',
+    badge: 'ФАЗА 2/3: ВОССТАНИЕ НЕБЕС',
+    subtitle: '⚠️ Враги быстрее и злее! Нашествие летучих бесов (Scout)! 🎯 Цель: 150 очков',
+    color: '#facc15',
+    stroke: '#854d0e',
+    floorTint: 0xffdf70, // Золотисто-янтарный небесный пол
+  },
+  3: {
+    name: '🔥 ФАЗА 3: ФИНАЛЬНЫЙ ШТУРМ! 🔥',
+    badge: 'ФАЗА 3/3: ФИНАЛЬНЫЙ ШТУРМ',
+    subtitle: '☠ Орда Командиров Небес! Наберите 300 очков или продержитесь до победы!',
+    color: '#f87171',
+    stroke: '#991b1b',
+    floorTint: 0xff9494, // Багрово-алый пол
+  },
+};
 
 // Базовые параметры игрока
 const BASE_PLAYER_SPEED = 240;
@@ -110,6 +151,7 @@ export class GameScene extends Phaser.Scene {
   private spawnCooldown = 0;
   private kills = 0;
   private totalCrystals = 0;
+  private score = 0;
   private transitioning = false;
 
   // Бесконечная карта
@@ -126,6 +168,7 @@ export class GameScene extends Phaser.Scene {
   private hpText!: Phaser.GameObjects.Text;
   private timerText!: Phaser.GameObjects.Text;
   private stageText!: Phaser.GameObjects.Text;
+  private targetText!: Phaser.GameObjects.Text;
   private statsText!: Phaser.GameObjects.Text;
   private blockLabel!: Phaser.GameObjects.Text;
   private upgradeModalContainer: Phaser.GameObjects.Container | null = null;
@@ -142,6 +185,7 @@ export class GameScene extends Phaser.Scene {
   private keyShift!: Phaser.Input.Keyboard.Key;
   private keyEsc!: Phaser.Input.Keyboard.Key;
   private keyP!: Phaser.Input.Keyboard.Key;
+  private keyK!: Phaser.Input.Keyboard.Key;
   private key1!: Phaser.Input.Keyboard.Key;
   private key2!: Phaser.Input.Keyboard.Key;
   private key3!: Phaser.Input.Keyboard.Key;
@@ -182,6 +226,7 @@ export class GameScene extends Phaser.Scene {
     this.stageTimer = STAGE_DURATION_SEC;
     this.kills = 0;
     this.totalCrystals = 0;
+    this.score = 0;
     this.transitioning = false;
     this.enemies = [];
     this.crystals = [];
@@ -217,6 +262,8 @@ export class GameScene extends Phaser.Scene {
 
     // 4. Интерфейс (зафиксирован на экране через setScrollFactor(0))
     this.buildFixedUI(width, height);
+    this.updateStageUI();
+    this.updateTargetUI();
 
     // 5. Управление
     this.setupControls();
@@ -246,6 +293,9 @@ export class GameScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.game.events.off(Phaser.Core.Events.BLUR, onBlur);
     });
+
+    // 9. Торжественный запуск Фазы 1
+    this.showPhaseStartBanner(1);
   }
 
   // ---------------------------------------------------------------
@@ -256,6 +306,11 @@ export class GameScene extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(this.keyEsc) || Phaser.Input.Keyboard.JustDown(this.keyP)) {
       this.togglePause();
       return;
+    }
+
+    // Клавиша быстрого тестирования для преподавателя (K: +50 очков)
+    if (Phaser.Input.Keyboard.JustDown(this.keyK)) {
+      this.addScore(50);
     }
 
     // Если игра на паузе, в меню прокачки, игрок погиб или происходит переход зала — останавливаем логику!
@@ -311,6 +366,9 @@ export class GameScene extends Phaser.Scene {
     // Клавиши паузы
     this.keyEsc = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     this.keyP = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.P);
+
+    // Тестовая клавиша быстрого набора очков для преподавателя
+    this.keyK = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.K);
 
     // Клавиши быстрого выбора навыков
     this.key1 = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ONE);
@@ -540,15 +598,16 @@ export class GameScene extends Phaser.Scene {
   private updateEnemySpawning(delta: number): void {
     this.spawnCooldown -= delta;
     if (this.spawnCooldown <= 0) {
-      // Частота спавна ускоряется с течением времени зала
+      // Частота спавна ускоряется с течением времени зала и нарастает с фазой
       const progress = (STAGE_DURATION_SEC - this.stageTimer) / STAGE_DURATION_SEC; // 0.0 -> 1.0
 
-      // Интервал спавна от 700мс до 220мс к концу минуты!
-      const baseInterval = Math.max(220, 750 - progress * 480 - (this.stage - 1) * 120);
+      // Интервал спавна: в Фазе 2 и 3 враги прибывают существенно быстрее
+      const stageSpeedBonus = (this.stage - 1) * 140;
+      const baseInterval = Math.max(160, 750 - progress * 400 - stageSpeedBonus);
       this.spawnCooldown = baseInterval;
 
       // Количество спавнящихся за раз врагов
-      const count = progress > 0.75 ? 3 : progress > 0.4 ? 2 : 1;
+      const count = this.stage >= 2 ? (progress > 0.5 ? 3 : 2) : (progress > 0.6 ? 2 : 1);
       for (let i = 0; i < count; i++) {
         this.spawnSingleEnemy(progress);
       }
@@ -562,14 +621,35 @@ export class GameScene extends Phaser.Scene {
     const x = this.player.x + Math.cos(angle) * distance;
     const y = this.player.y + Math.sin(angle) * distance;
 
-    // Выбор типа врага в зависимости от времени
+    // Выбор типа врага в зависимости от текущей ФАЗЫ
     let type: EnemyType = 'guard';
     const roll = Math.random();
 
-    if (progress > 0.65 && roll < 0.15) {
-      type = 'commander'; // Крупный элитный рыцарь
-    } else if (progress > 0.25 && roll < 0.5) {
-      type = 'scout';     // Быстрый летучий бес
+    if (this.stage === 1) {
+      // Фаза 1: в основном обычные стражи для комфортного старта и набора первых 50 очков
+      if (progress > 0.6 && roll < 0.25) {
+        type = 'scout';
+      } else {
+        type = 'guard';
+      }
+    } else if (this.stage === 2) {
+      // Фаза 2: нашествие быстрых летучих бесов (Scout) и появление командиров!
+      if (roll < 0.50) {
+        type = 'scout'; // 50% быстрых бесов!
+      } else if (roll < 0.80) {
+        type = 'guard';
+      } else {
+        type = 'commander';
+      }
+    } else {
+      // Фаза 3: штурм командиров и элиты Небес
+      if (roll < 0.40) {
+        type = 'commander';
+      } else if (roll < 0.75) {
+        type = 'scout';
+      } else {
+        type = 'guard';
+      }
     }
 
     const sprite = this.add.image(x, y, type === 'commander' ? 'guard' : type).setDepth(8);
@@ -663,6 +743,10 @@ export class GameScene extends Phaser.Scene {
     enemy.alive = false;
     this.kills++;
 
+    // Начисление очков за поверженного врага
+    const killPoints = enemy.type === 'commander' ? 35 : enemy.type === 'scout' ? 15 : 10;
+    this.addScore(killPoints);
+
     // Выпадение кристаллов (из командира выпадает 3 кристалла)
     const gemCount = enemy.type === 'commander' ? 3 : 1;
     for (let i = 0; i < gemCount; i++) {
@@ -716,6 +800,8 @@ export class GameScene extends Phaser.Scene {
 
   private addXP(amount: number): void {
     this.currentXP += amount;
+    this.addScore(amount); // Сбор кристаллов также приносит очки
+
     if (this.currentXP >= this.nextLevelXP) {
       this.currentXP -= this.nextLevelXP;
       this.playerLevel++;
@@ -995,8 +1081,8 @@ export class GameScene extends Phaser.Scene {
     const statsInfo = this.add.text(
       width / 2,
       height / 2 - 82,
-      `✦ Зал: ${this.stage}/${TOTAL_STAGES}   |   ⏳ Времени осталось: ${timeFormatted}   |   ❤️ HP: ${this.playerHP}/${this.playerMaxHP}\n` +
-      `⚡ Уровень: ${this.playerLevel}   |   💎 Кристаллов собрано: ${this.totalCrystals}   |   ⚔ Повержено стражей: ${this.kills}`,
+      `✦ Фаза: ${this.stage}/${TOTAL_STAGES}   |   ⏳ Таймер: ${timeFormatted}   |   ❤️ HP: ${this.playerHP}/${this.playerMaxHP}\n` +
+      `⚡ Уровень: ${this.playerLevel}   |   💎 Кристаллы: ${this.totalCrystals}   |   ⚔ Повержено: ${this.kills}   |   ⭐ Очки: ${this.score}`,
       {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '13px',
@@ -1143,11 +1229,31 @@ export class GameScene extends Phaser.Scene {
     this.timerText.setText(`⏳ ${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`);
 
     if (this.stageTimer <= 0) {
-      this.clearStage();
+      this.advanceStage('time');
     }
   }
 
-  private clearStage(): void {
+  private addScore(points: number): void {
+    this.score += points;
+    this.updateStatsUI();
+    this.updateTargetUI();
+    this.checkStageProgress();
+  }
+
+  private checkStageProgress(): void {
+    if (this.transitioning || this.isLevelingUp || this.playerHP <= 0) return;
+
+    if (this.stage === 1 && this.score >= STAGE_1_TARGET_SCORE) {
+      this.advanceStage('score');
+    } else if (this.stage === 2 && this.score >= STAGE_2_TARGET_SCORE) {
+      this.advanceStage('score');
+    } else if (this.stage === 3 && this.score >= STAGE_3_TARGET_SCORE) {
+      this.advanceStage('score');
+    }
+  }
+
+  private advanceStage(reason: 'score' | 'time'): void {
+    if (this.transitioning) return;
     this.transitioning = true;
 
     // Уничтожаем всех врагов волны и превращаем их в опыт
@@ -1168,26 +1274,114 @@ export class GameScene extends Phaser.Scene {
     }
 
     const { width, height } = this.scale;
-    const banner = this.add.text(width / 2, height / 2, `✦  ЗАЛ ${this.stage} ВЫДЕРЖАН!  ✦`, {
+    const nextStage = this.stage + 1;
+    const reasonText = reason === 'score'
+      ? `✦ ЦЕЛЬ ВЫПОЛНЕНА (${this.score} ОЧКОВ)! ✦`
+      : '✦ ВРЕМЯ ВЫДЕРЖАНО! ✦';
+
+    // Вспышка и тряска камеры при победе в фазе
+    this.cameras.main.flash(350, 255, 255, 255);
+    this.cameras.main.shake(200, 0.008);
+
+    const banner = this.add.container(width / 2, height / 2).setScrollFactor(0).setDepth(85);
+    const bg = this.add.rectangle(0, 0, 720, 104, 0x064e3b, 0.94)
+      .setStrokeStyle(3, 0x86efac);
+
+    const txt = this.add.text(0, -18, `✦  ФАЗА ${this.stage} ВЫДЕРЖАНА!  ✦`, {
       fontFamily: 'system-ui, sans-serif',
-      fontSize: '40px',
+      fontSize: '32px',
       color: '#86efac',
       fontStyle: 'bold',
-      stroke: '#064e3b',
-      strokeThickness: 6,
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(50);
+      stroke: '#022c22',
+      strokeThickness: 5,
+    }).setOrigin(0.5);
 
-    this.time.delayedCall(2000, () => {
+    const sub = this.add.text(0, 22, `${reasonText}  Переход к Фазе ${nextStage}...`, {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '15px',
+      color: '#d1fae5',
+      fontStyle: 'bold',
+    }).setOrigin(0.5);
+
+    banner.add([bg, txt, sub]);
+
+    this.time.delayedCall(1600, () => {
       banner.destroy();
       this.stage++;
       this.stageTimer = STAGE_DURATION_SEC;
-      this.stageText.setText(`✦ Зал ${this.stage}/${TOTAL_STAGES} ✦`);
+      this.updateStageUI();
+      this.updateTargetUI();
 
-      // Полное восстановление HP в конце зала
+      // Полное восстановление HP при переходе
       this.playerHP = this.playerMaxHP;
       this.updateHpUI();
 
+      // Запуск визуального анонса новой фазы
+      this.showPhaseStartBanner(this.stage);
+
       this.transitioning = false;
+    });
+  }
+
+  private showPhaseStartBanner(stageNum: number): void {
+    const { width, height } = this.scale;
+    const info = STAGES_INFO[stageNum] || STAGES_INFO[1];
+
+    // Применяем цветовую палитру к бесконечному полу арены
+    this.floorTile.setTint(info.floorTint);
+
+    // Эффект вспышки камеры при смене фазы
+    if (stageNum > 1) {
+      this.cameras.main.flash(450, 255, 255, 255);
+      this.cameras.main.shake(250, 0.009);
+    }
+
+    // Контейнер баннера новой фазы
+    const banner = this.add.container(width / 2, height * 0.38).setScrollFactor(0).setDepth(80);
+
+    const bg = this.add.rectangle(0, 0, 720, 96, 0x090d16, 0.90)
+      .setStrokeStyle(2.5, Phaser.Display.Color.HexStringToColor(info.color).color);
+
+    const title = this.add.text(0, -18, info.name, {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '28px',
+      color: info.color,
+      fontStyle: 'bold',
+      stroke: info.stroke,
+      strokeThickness: 5,
+    }).setOrigin(0.5);
+
+    const sub = this.add.text(0, 22, info.subtitle, {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '14px',
+      color: '#e2e8f0',
+      align: 'center',
+    }).setOrigin(0.5);
+
+    banner.add([bg, title, sub]);
+
+    banner.setScale(0.85);
+    banner.setAlpha(0);
+
+    this.tweens.add({
+      targets: banner,
+      scaleX: 1,
+      scaleY: 1,
+      alpha: 1,
+      duration: 250,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        this.tweens.add({
+          targets: banner,
+          alpha: 0,
+          y: height * 0.32,
+          delay: 2400,
+          duration: 450,
+          onComplete: () => {
+            banner.destroy();
+          },
+        });
+      },
     });
   }
 
@@ -1228,6 +1422,7 @@ export class GameScene extends Phaser.Scene {
       victory,
       level: this.playerLevel,
       crystals: this.totalCrystals,
+      score: this.score,
     };
     this.time.delayedCall(700, () => {
       this.scene.start('GameOverScene', data);
@@ -1262,37 +1457,48 @@ export class GameScene extends Phaser.Scene {
     }).setScrollFactor(0).setDepth(42);
 
     // 3. Таймер по центру
-    this.timerText = this.add.text(width / 2, 28, '⏳ 01:00', {
+    // 3. Таймер по центру
+    this.timerText = this.add.text(width / 2, 22, '⏳ 01:00', {
       fontFamily: 'system-ui, sans-serif',
-      fontSize: '22px',
+      fontSize: '20px',
       color: '#facc15',
       fontStyle: 'bold',
       stroke: '#0f172a',
       strokeThickness: 4,
     }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(40);
 
-    this.stageText = this.add.text(width / 2, 54, `✦ Зал 1/${TOTAL_STAGES} ✦`, {
+    this.stageText = this.add.text(width / 2, 44, '✦ ФАЗА 1/3: ПРОБУЖДЕНИЕ ✦', {
       fontFamily: 'system-ui, sans-serif',
-      fontSize: '12px',
-      color: '#94a3b8',
+      fontSize: '13px',
+      color: '#38bdf8',
+      fontStyle: 'bold',
     }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(40);
 
-    // 4. Счётчик кристаллов и убийств
-    this.statsText = this.add.text(width - 24, 28, '💎 0  |  ⚔ 0', {
+    this.targetText = this.add.text(width / 2, 61, '🎯 До Фазы 2: 0/50 очков', {
       fontFamily: 'system-ui, sans-serif',
-      fontSize: '16px',
+      fontSize: '11px',
+      color: '#facc15',
+      fontStyle: 'bold',
+      stroke: '#0f172a',
+      strokeThickness: 3,
+    }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(40);
+
+    // 4. Счётчик кристаллов, убийств и очков
+    this.statsText = this.add.text(width - 24, 28, '💎 0  |  ⚔ 0  |  ⭐ 0 pts', {
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: '15px',
       color: '#38bdf8',
       fontStyle: 'bold',
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(40);
 
     // 5. Кнопка "ПАУЗА" в верхней панели
-    const pauseBtnBg = this.add.rectangle(width - 210, 37, 96, 24, 0x1e293b)
+    const pauseBtnBg = this.add.rectangle(width - 240, 37, 92, 24, 0x1e293b)
       .setStrokeStyle(1, 0x475569)
       .setScrollFactor(0)
       .setDepth(41)
       .setInteractive({ useHandCursor: true });
 
-    const pauseBtnText = this.add.text(width - 210, 37, '⏸ ПАУЗА', {
+    const pauseBtnText = this.add.text(width - 240, 37, '⏸ ПАУЗА', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '12px',
       color: '#cbd5e1',
@@ -1316,11 +1522,11 @@ export class GameScene extends Phaser.Scene {
       this.togglePause();
     });
 
-    // 6. Подсказка снизу
+    // 6. Подсказка снизу (включая клавишу K для быстрого теста преподавателем)
     this.add.text(
       width / 2,
       height - 12,
-      'WASD / Стрелки — бег  |  ПРОБЕЛ / Клик — удар  |  X / SHIFT — блок (-70%)  |  ESC / P — пауза',
+      'WASD / Стрелки — бег  |  ПРОБЕЛ / Клик — удар  |  X / SHIFT — блок (-70%)  |  ESC / P — пауза  |  K — тест (+50 pts)',
       {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '12px',
@@ -1328,13 +1534,35 @@ export class GameScene extends Phaser.Scene {
       },
     ).setOrigin(0.5, 1).setScrollFactor(0).setDepth(40);
 
-    // 6. Индикатор блока
+    // 7. Индикатор блока
     this.blockLabel = this.add.text(width - 24, height - 36, '', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '16px',
       color: '#38bdf8',
       fontStyle: 'bold',
     }).setOrigin(1, 1).setScrollFactor(0).setDepth(40);
+  }
+
+  private updateStageUI(): void {
+    const info = STAGES_INFO[this.stage] || STAGES_INFO[1];
+    this.stageText.setText(`✦ ${info.badge} ✦`);
+    this.stageText.setColor(info.color);
+  }
+
+  private updateTargetUI(): void {
+    if (this.stage === 1) {
+      const remaining = Math.max(0, STAGE_1_TARGET_SCORE - this.score);
+      this.targetText.setText(`🎯 До Фазы 2: ${this.score}/${STAGE_1_TARGET_SCORE} очков (осталось: ${remaining})`);
+      this.targetText.setColor('#38bdf8');
+    } else if (this.stage === 2) {
+      const remaining = Math.max(0, STAGE_2_TARGET_SCORE - this.score);
+      this.targetText.setText(`🎯 До Фазы 3: ${this.score}/${STAGE_2_TARGET_SCORE} очков (осталось: ${remaining})`);
+      this.targetText.setColor('#facc15');
+    } else {
+      const remaining = Math.max(0, STAGE_3_TARGET_SCORE - this.score);
+      this.targetText.setText(`🔥 Финал: ${this.score}/${STAGE_3_TARGET_SCORE} очков или выжить!`);
+      this.targetText.setColor('#f87171');
+    }
   }
 
   private updateXpUI(): void {
@@ -1352,6 +1580,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateStatsUI(): void {
-    this.statsText.setText(`💎 ${this.totalCrystals}  |  ⚔ ${this.kills}`);
+    this.statsText.setText(`💎 ${this.totalCrystals}  |  ⚔ ${this.kills}  |  ⭐ ${this.score} pts`);
   }
 }
