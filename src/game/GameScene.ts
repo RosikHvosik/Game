@@ -8,8 +8,13 @@ import { GameOverData } from './types';
 const STAGE_DURATION_SEC = 60; // Длительность одного зала в секундах
 const TOTAL_STAGES = 3;        // 3 фазы до Победы
 
-// Целевые очки для быстрого перехода между фазами (для быстрой проверки)
-const STAGE_1_TARGET_SCORE = 50;  // Фаза 1 -> Фаза 2: 50 очков (~8-10 сек игры)
+// Основные настройки сложности
+const BALANCE = {
+  guardBaseSpeed: 75,
+  baseSpawnIntervalMs: 750,
+  stage2Score: 50,
+};
+
 const STAGE_2_TARGET_SCORE = 150; // Фаза 2 -> Фаза 3: 150 очков (~20 сек игры)
 const STAGE_3_TARGET_SCORE = 300; // Фаза 3 -> Победа: 300 очков или по таймеру
 
@@ -26,7 +31,7 @@ const STAGES_INFO: Record<number, StageInfo> = {
   1: {
     name: 'ФАЗА 1: ПРОБУЖДЕНИЕ ПРИНЦА',
     badge: 'ФАЗА 1/3: ПРОБУЖДЕНИЕ',
-    subtitle: '🎯 Цель: 50 очков для вызова Фазы 2 (собирайте кристаллы и бейте стражей)',
+    subtitle: `🎯 Цель: ${BALANCE.stage2Score} очков для вызова Фазы 2 (собирайте кристаллы и бейте стражей)`,
     color: '#38bdf8',
     stroke: '#0369a1',
     floorTint: 0xffffff,
@@ -58,7 +63,6 @@ const BASE_MAGNET_RADIUS = 100;  // радиус притягивания кри
 
 // Параметры врагов
 const GUARD_BASE_HP = 40;
-const GUARD_BASE_SPEED = 75;
 const GUARD_BASE_DAMAGE = 10;
 
 const SCOUT_BASE_HP = 22;
@@ -605,7 +609,7 @@ export class GameScene extends Phaser.Scene {
 
       // Интервал спавна: в Фазе 2 и 3 враги прибывают существенно быстрее
       const stageSpeedBonus = (this.stage - 1) * 140;
-      const baseInterval = Math.max(160, 750 - progress * 400 - stageSpeedBonus);
+      const baseInterval = Math.max(160, BALANCE.baseSpawnIntervalMs - progress * 400 - stageSpeedBonus);
       this.spawnCooldown = baseInterval;
 
       // Количество спавнящихся за раз врагов
@@ -628,7 +632,7 @@ export class GameScene extends Phaser.Scene {
     const roll = Math.random();
 
     if (this.stage === 1) {
-      // Фаза 1: в основном обычные стражи для комфортного старта и набора первых 50 очков
+      // Фаза 1: в основном обычные стражи для комфортного старта и набора очков
       if (progress > 0.6 && roll < 0.25) {
         type = 'scout';
       } else {
@@ -666,7 +670,7 @@ export class GameScene extends Phaser.Scene {
 
     const stageMultiplier = 1 + (this.stage - 1) * 0.35;
     let maxHp = GUARD_BASE_HP;
-    let speed = GUARD_BASE_SPEED;
+    let speed = BALANCE.guardBaseSpeed;
     let damage = GUARD_BASE_DAMAGE;
 
     if (type === 'scout') {
@@ -679,7 +683,7 @@ export class GameScene extends Phaser.Scene {
       damage = COMMANDER_BASE_DAMAGE * stageMultiplier;
     } else {
       maxHp = GUARD_BASE_HP * stageMultiplier;
-      speed = GUARD_BASE_SPEED * (1 + (this.stage - 1) * 0.1);
+      speed = BALANCE.guardBaseSpeed * (1 + (this.stage - 1) * 0.1);
       damage = GUARD_BASE_DAMAGE * stageMultiplier;
     }
 
@@ -1245,7 +1249,7 @@ export class GameScene extends Phaser.Scene {
   private checkStageProgress(): void {
     if (this.transitioning || this.isLevelingUp || this.playerHP <= 0) return;
 
-    if (this.stage === 1 && this.score >= STAGE_1_TARGET_SCORE) {
+    if (this.stage === 1 && this.score >= BALANCE.stage2Score) {
       this.advanceStage('score');
     } else if (this.stage === 2 && this.score >= STAGE_2_TARGET_SCORE) {
       this.advanceStage('score');
@@ -1476,7 +1480,7 @@ export class GameScene extends Phaser.Scene {
       fontStyle: 'bold',
     }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(40);
 
-    this.targetText = this.add.text(width / 2, 61, '🎯 До Фазы 2: 0/50 очков', {
+    this.targetText = this.add.text(width / 2, 61, '', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '11px',
       color: '#facc15',
@@ -1553,8 +1557,8 @@ export class GameScene extends Phaser.Scene {
 
   private updateTargetUI(): void {
     if (this.stage === 1) {
-      const remaining = Math.max(0, STAGE_1_TARGET_SCORE - this.score);
-      this.targetText.setText(`🎯 До Фазы 2: ${this.score}/${STAGE_1_TARGET_SCORE} очков (осталось: ${remaining})`);
+      const remaining = Math.max(0, BALANCE.stage2Score - this.score);
+      this.targetText.setText(`🎯 До Фазы 2: ${this.score}/${BALANCE.stage2Score} очков (осталось: ${remaining})`);
       this.targetText.setColor('#38bdf8');
     } else if (this.stage === 2) {
       const remaining = Math.max(0, STAGE_2_TARGET_SCORE - this.score);
