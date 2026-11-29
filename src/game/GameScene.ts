@@ -302,20 +302,22 @@ export class GameScene extends Phaser.Scene {
   // ОСНОВНОЙ ЦИКЛ ОБНОВЛЕНИЯ (каждый кадр)
   // ---------------------------------------------------------------
   update(time: number, delta: number): void {
+    const testScorePressed = Phaser.Input.Keyboard.JustDown(this.keyK);
+
     // Обработка клавиш паузы (ESC и P)
     if (Phaser.Input.Keyboard.JustDown(this.keyEsc) || Phaser.Input.Keyboard.JustDown(this.keyP)) {
       this.togglePause();
       return;
     }
 
-    // Клавиша быстрого тестирования для преподавателя (K: +50 очков)
-    if (Phaser.Input.Keyboard.JustDown(this.keyK)) {
-      this.addScore(50);
-    }
-
     // Если игра на паузе, в меню прокачки, игрок погиб или происходит переход зала — останавливаем логику!
     if (this.isPaused || this.isLevelingUp || this.playerHP <= 0 || this.transitioning) {
       return;
+    }
+
+    if (testScorePressed) {
+      this.addScore(50);
+      if (this.transitioning) return;
     }
 
     // Ограничиваем шаг времени максимум 50 мс для защиты от "телепортации" при лагах или выходе из сна
