@@ -46,14 +46,14 @@ canvas {
 #touch-controls { display: none; }
 
 @media (any-pointer: coarse) {
-  #app { height: 100dvh; align-content: center; grid-template-rows: auto auto; gap: 12px; padding: 8px; }
-  #game { width: 100%; height: auto; aspect-ratio: 3 / 2; min-height: 0; }
+  #app { height: 100dvh; padding: 0; touch-action: none; }
+  #game { width: min(100%, 150dvh); height: auto; aspect-ratio: 3 / 2; min-height: 0; }
   #touch-controls:not([hidden]) {
-    display: flex; width: 100%; align-items: center; justify-content: space-between;
-    padding: 0 6px; touch-action: none; user-select: none; box-sizing: border-box;
+    display: block; position: fixed; inset: 0; pointer-events: none; user-select: none;
   }
-  #move-pad {
-    width: 98px; height: 98px; flex-shrink: 0; border-radius: 50%;
+  #move-pad:not([hidden]) {
+    position: absolute; transform: translate(-50%, -50%); opacity: .55;
+    width: 72px; height: 72px; border-radius: 50%;
     border: 2px solid #977849; background: radial-gradient(circle, #38303b, #201c28);
     display: grid; place-items: center;
   }
@@ -62,7 +62,7 @@ canvas {
     border: 2px solid #e5c78b; pointer-events: none;
     transform: translate(var(--pad-x, 0px), var(--pad-y, 0px));
   }
-  .touch-actions { display: grid; grid-template-columns: repeat(2, minmax(58px, auto)); gap: 5px; }
+  .touch-actions { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); pointer-events: auto; display: grid; grid-template-columns: repeat(2, minmax(58px, auto)); gap: 5px; }
   .touch-actions button {
     min-height: 44px; font: 700 13px system-ui, sans-serif; color: #f1dec0;
     border: 1px solid #987a50; border-radius: 6px; background: #332a34; padding: 4px 8px;
@@ -70,10 +70,4 @@ canvas {
   }
   #touch-attack { background: #593538; }
   .touch-actions button:active, #touch-block.held { background: #66503a; }
-}
-@media (any-pointer: coarse) and (orientation: landscape) {
-  #app { grid-template-rows: minmax(0,1fr); padding: 5px 145px 5px 108px; }
-  #game { height: 100%; max-height: 640px; }
-  #touch-controls:not([hidden]) { position: absolute; inset: 0; padding: 8px; pointer-events: none; }
-  #move-pad, .touch-actions { pointer-events: auto; }
 }

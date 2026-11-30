@@ -707,7 +707,7 @@ export class GameScene extends Phaser.Scene {
 
     // Ручной удар кликом мыши (только когда не на паузе и не в меню прокачки)
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer, targets: Phaser.GameObjects.GameObject[]) => {
-      if (targets.length === 0 && pointer.leftButtonDown() && !this.isLevelingUp && !this.isPaused && !this.transitioning && this.playerHP > 0) {
+      if (!pointer.wasTouch && targets.length === 0 && pointer.leftButtonDown() && !this.isLevelingUp && !this.isPaused && !this.transitioning && this.playerHP > 0) {
         const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
         const cdx = worldPt.x - this.player.x;
         const cdy = worldPt.y - this.player.y;
@@ -2676,7 +2676,7 @@ export class GameScene extends Phaser.Scene {
     this.add.text(
       width / 2,
       height - 11,
-      window.matchMedia('(any-pointer: coarse)').matches ? 'Стик: движение | Удар: атака | Удерживайте Блок для защиты' : 'WASD/Стрелки: бег | ПРОБЕЛ/ЛКМ: удар | X/SHIFT: блок (-70%) | ESC/P: пауза | K: тест (+50)',
+      window.matchMedia('(any-pointer: coarse)').matches ? 'Ведите пальцем: движение | Удар: атака | Удерживайте Блок для защиты' : 'WASD/Стрелки: бег | ПРОБЕЛ/ЛКМ: удар | X/SHIFT: блок (-70%) | ESC/P: пауза | K: тест (+50)',
       pixelTextStyle('11px', PALETTE.parchmentMuted),
     ).setOrigin(0.5).setScrollFactor(0).setDepth(40);
 

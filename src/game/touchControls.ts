@@ -3,6 +3,11 @@ import { sfx } from './sfx';
 export function bindTouchControls(canPlay: () => boolean, attack: () => void, pause: () => void) {
   const panel = document.getElementById('touch-controls')!;
   const pad = document.getElementById('move-pad')!;
+  const surface = document.getElementById('app')!;
+  const radius = 32;
+  const deadZone = 5;
+  let originX = 0;
+  let originY = 0;
   const block = document.getElementById('touch-block')!;
   const sound = document.getElementById('touch-sound')!;
   const events = new AbortController();
@@ -13,6 +18,7 @@ export function bindTouchControls(canPlay: () => boolean, attack: () => void, pa
 
   function resetStick() {
     stickId = null;
+    pad.hidden = true;
     state.x = state.y = 0;
     pad.style.removeProperty('--pad-x');
     pad.style.removeProperty('--pad-y');
@@ -28,25 +34,32 @@ export function bindTouchControls(canPlay: () => boolean, attack: () => void, pa
   }
   function move(e: PointerEvent) {
     if (e.pointerId !== stickId) return;
-    const bounds = pad.getBoundingClientRect();
-    const dx = e.clientX - bounds.left - bounds.width / 2;
-    const dy = e.clientY - bounds.top - bounds.height / 2;
+    const dx = e.clientX - originX;
+    const dy = e.clientY - originY;
     const distance = Math.hypot(dx, dy);
-    const travel = Math.min(distance, bounds.width * 0.28);
     const nx = dx / (distance || 1);
     const ny = dy / (distance || 1);
-    state.x = distance > bounds.width * 0.08 ? nx : 0;
-    state.y = distance > bounds.width * 0.08 ? ny : 0;
+    const travel = Math.min(distance, radius);
+    originX = e.clientX - nx * travel;
+    originY = e.clientY - ny * travel;
+    state.x = distance > deadZone ? nx : 0;
+    state.y = distance > deadZone ? ny : 0;
+    pad.style.left = `${originX}px`;
+    pad.style.top = `${originY}px`;
     pad.style.setProperty('--pad-x', `${nx * travel}px`);
     pad.style.setProperty('--pad-y', `${ny * travel}px`);
   }
-  pad.addEventListener('pointerdown', e => {
-    if (!canPlay() || stickId !== null) return;
+  surface.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch' || !canPlay() || stickId !== null) return;
+    if (e.target instanceof Element && e.target.closest('button')) return;
     stickId = e.pointerId;
-    pad.setPointerCapture(e.pointerId);
+    originX = e.clientX;
+    originY = e.clientY;
+    pad.hidden = false;
+    surface.setPointerCapture(e.pointerId);
     move(e);
   }, options);
-  pad.addEventListener('pointermove', move, options);
+  surface.addEventListener('pointermove', move, options);
   block.addEventListener('pointerdown', e => {
     if (!canPlay() || blockId !== null) return;
     blockId = e.pointerId;
@@ -55,7 +68,7 @@ export function bindTouchControls(canPlay: () => boolean, attack: () => void, pa
     block.classList.add('held');
   }, options);
   for (const end of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-    pad.addEventListener(end, e => { if (e.pointerId === stickId) resetStick(); }, options);
+    surface.addEventListener(end, e => { if (e.pointerId === stickId) resetStick(); }, options);
     block.addEventListener(end, e => { if (e.pointerId === blockId) resetBlock(); }, options);
   }
   const attackButton = document.getElementById('touch-attack')!;
@@ -73,6 +86,7 @@ export function bindTouchControls(canPlay: () => boolean, attack: () => void, pa
   }
   sfx.addEventListener('change', refreshSound, options);
   window.addEventListener('blur', reset, options);
+  window.addEventListener('resize', reset, options);
   refreshSound();
   panel.hidden = false;
   return { state, reset, destroy() { reset(); events.abort(); panel.hidden = true; } };
