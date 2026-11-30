@@ -31,7 +31,7 @@ const STAGES_INFO: Record<number, StageInfo> = {
   1: {
     name: 'ФАЗА 1: ПРОБУЖДЕНИЕ ПРИНЦА',
     badge: 'ФАЗА 1/3: ПРОБУЖДЕНИЕ',
-    subtitle: `🎯 Цель: ${BALANCE.stage2Score} очков для вызова Фазы 2 (собирайте кристаллы и бейте стражей)`,
+    get subtitle() { return `🎯 Цель: ${BALANCE.stage2Score} очков для вызова Фазы 2 (собирайте кристаллы и бейте стражей)`; },
     color: '#38bdf8',
     stroke: '#0369a1',
     floorTint: 0xffffff,
@@ -1047,18 +1047,18 @@ export class GameScene extends Phaser.Scene {
 
     // 1. Полупрозрачное тёмное полотно на весь экран (блокирует клики сквозь меню)
     const backdrop = this.add.rectangle(width / 2, height / 2, width, height, 0x030712, 0.82)
-      .setInteractive();
+      .setScrollFactor(0).setInteractive();
     this.pauseModalContainer.add(backdrop);
 
     // 2. Центральная панель
     const cardW = 600;
-    const cardH = 470;
+    const cardH = 600;
     const card = this.add.rectangle(width / 2, height / 2, cardW, cardH, 0x0f172a)
       .setStrokeStyle(2, 0x38bdf8);
     this.pauseModalContainer.add(card);
 
     // 3. Заголовок
-    const title = this.add.text(width / 2, height / 2 - 185, '⏸  ИГРА НА ПАУЗЕ', {
+    const title = this.add.text(width / 2, height / 2 - 255, '⏸  ИГРА НА ПАУЗЕ', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '32px',
       color: '#facc15',
@@ -1068,7 +1068,7 @@ export class GameScene extends Phaser.Scene {
     }).setOrigin(0.5);
     this.pauseModalContainer.add(title);
 
-    const sub = this.add.text(width / 2, height / 2 - 146, 'Мир заморожен: враги, атаки и таймеры остановлены', {
+    const sub = this.add.text(width / 2, height / 2 - 216, 'Мир заморожен: враги, атаки и таймеры остановлены', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '14px',
       color: '#94a3b8',
@@ -1076,7 +1076,7 @@ export class GameScene extends Phaser.Scene {
     this.pauseModalContainer.add(sub);
 
     // 4. Сводка текущего забега
-    const statsBox = this.add.rectangle(width / 2, height / 2 - 82, cardW - 48, 64, 0x1e293b)
+    const statsBox = this.add.rectangle(width / 2, height / 2 - 152, cardW - 48, 64, 0x1e293b)
       .setStrokeStyle(1, 0x334155);
     this.pauseModalContainer.add(statsBox);
 
@@ -1086,7 +1086,7 @@ export class GameScene extends Phaser.Scene {
 
     const statsInfo = this.add.text(
       width / 2,
-      height / 2 - 82,
+      height / 2 - 152,
       `✦ Фаза: ${this.stage}/${TOTAL_STAGES}   |   ⏳ Таймер: ${timeFormatted}   |   ❤️ HP: ${this.playerHP}/${this.playerMaxHP}\n` +
       `⚡ Уровень: ${this.playerLevel}   |   💎 Кристаллы: ${this.totalCrystals}   |   ⚔ Повержено: ${this.kills}   |   ⭐ Очки: ${this.score}`,
       {
@@ -1100,7 +1100,7 @@ export class GameScene extends Phaser.Scene {
     this.pauseModalContainer.add(statsInfo);
 
     // 5. Текущие дары и улучшения (Билд)
-    const skillsLabel = this.add.text(width / 2 - (cardW - 48) / 2, height / 2 - 28, 'Изученные божественные дары:', {
+    const skillsLabel = this.add.text(width / 2 - (cardW - 48) / 2, height / 2 - 98, 'Изученные божественные дары:', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '14px',
       color: '#38bdf8',
@@ -1108,13 +1108,13 @@ export class GameScene extends Phaser.Scene {
     }).setOrigin(0, 0.5);
     this.pauseModalContainer.add(skillsLabel);
 
-    const skillsBox = this.add.rectangle(width / 2, height / 2 + 42, cardW - 48, 105, 0x1e293b)
+    const skillsBox = this.add.rectangle(width / 2, height / 2 - 28, cardW - 48, 105, 0x1e293b)
       .setStrokeStyle(1, 0x334155);
     this.pauseModalContainer.add(skillsBox);
 
     const skillsText = this.add.text(
       width / 2 - (cardW - 72) / 2,
-      height / 2 + 3,
+      height / 2 - 67,
       this.getActiveSkillsList(),
       {
         fontFamily: 'system-ui, sans-serif',
@@ -1125,14 +1125,16 @@ export class GameScene extends Phaser.Scene {
     );
     this.pauseModalContainer.add(skillsText);
 
+    this.addBalanceControls(this.pauseModalContainer, width / 2 - 264, height / 2 + 42);
+
     // 6. Большая кнопка "ПРОДОЛЖИТЬ"
     const btnW = 300;
     const btnH = 46;
-    const btnY = height / 2 + 155;
+    const btnY = height / 2 + 246;
 
     const resumeBtnBg = this.add.rectangle(width / 2, btnY, btnW, btnH, 0x15803d)
       .setStrokeStyle(2, 0x4ade80)
-      .setInteractive({ useHandCursor: true });
+      .setScrollFactor(0).setInteractive({ useHandCursor: true });
 
     const resumeBtnText = this.add.text(width / 2, btnY, '▶  ПРОДОЛЖИТЬ  (ESC / P)', {
       fontFamily: 'system-ui, sans-serif',
@@ -1158,13 +1160,40 @@ export class GameScene extends Phaser.Scene {
     });
 
     // Подсказка под кнопкой
-    const bottomHint = this.add.text(width / 2, height / 2 + 204, 'Нажмите ESC или P в любой момент для возврата', {
+    const bottomHint = this.add.text(width / 2, height / 2 + 281, 'Нажмите ESC или P в любой момент для возврата', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '12px',
       color: '#64748b',
     }).setOrigin(0.5);
 
     this.pauseModalContainer.add([resumeBtnBg, resumeBtnText, bottomHint]);
+  }
+
+  private addBalanceControls(container: Phaser.GameObjects.Container, x: number, y: number): void {
+    const style = { fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#e2e8f0' };
+    container.add(this.add.text(x, y, 'Настройки сложности', { ...style, color: '#38bdf8', fontStyle: 'bold' }));
+    const rows = [
+      { key: 'guardBaseSpeed', label: 'Скорость новых стражей, пикс/с', min: 25, max: 200, step: 5 },
+      { key: 'baseSpawnIntervalMs', label: 'Базовый интервал волн, мс', min: 250, max: 1500, step: 50 },
+      { key: 'stage2Score', label: 'Очки для второй фазы', min: 10, max: 140, step: 10 },
+    ] as const;
+
+    rows.forEach(({ key, label, min, max, step }, index) => {
+      const rowY = y + 32 + index * 40;
+      const value = this.add.text(x + 446, rowY, String(BALANCE[key]), style).setOrigin(0.5, 0);
+      container.add([this.add.text(x, rowY, label, style), value]);
+      for (const direction of [-1, 1]) {
+        const button = this.add.text(x + 446 + direction * 58, rowY, direction < 0 ? '−' : '+', {
+          ...style, backgroundColor: '#334155', padding: { x: 12, y: 3 },
+        }).setOrigin(0.5, 0).setScrollFactor(0).setInteractive({ useHandCursor: true });
+        button.on('pointerdown', () => {
+          BALANCE[key] = Phaser.Math.Clamp(BALANCE[key] + direction * step, min, max);
+          value.setText(String(BALANCE[key]));
+          this.updateTargetUI();
+        });
+        container.add(button);
+      }
+    });
   }
 
   private resumeGame(): void {
@@ -1191,6 +1220,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.isPaused = false;
+    this.checkStageProgress();
   }
 
   private getActiveSkillsList(): string {
