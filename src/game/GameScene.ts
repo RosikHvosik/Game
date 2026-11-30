@@ -59,6 +59,12 @@ const BASE_PLAYER_SPEED = 240;
 const BASE_PLAYER_MAX_HP = 100;
 const BASE_SWORD_DAMAGE = 35;
 const BASE_SWORD_COOLDOWN = 650; // мс между ударами меча
+const SEAL_OFFSET = 225;
+const SEAL_TRIGGER_RADIUS = 36;
+const SEAL_RADIUS = 145;
+const SEAL_DAMAGE = 65;
+const SEAL_KNOCKBACK = 95;
+
 const DASH_DISTANCE = 110;
 const DASH_RADIUS = 28;
 const DASH_COOLDOWN_SEC = 2;
@@ -152,6 +158,7 @@ export class GameScene extends Phaser.Scene {
   private orbSprites: Phaser.GameObjects.Image[] = [];
   private orbAngle = 0;
   private auraCircle: Phaser.GameObjects.Arc | null = null;
+  private seal: Phaser.GameObjects.Container | null = null;
   private dashCooldown = 0;
   private trailDistance = 0;
   private lastSwordTime = 0;
@@ -320,6 +327,7 @@ export class GameScene extends Phaser.Scene {
     });
 
     // 9. Торжественный запуск Фазы 1
+    this.placeSeal();
     this.showPhaseStartBanner(1);
   }
 
@@ -355,6 +363,8 @@ export class GameScene extends Phaser.Scene {
     // 1. Движение игрока
     this.dashCooldown = Math.max(0, this.dashCooldown - sec);
     this.handleMovement(sec);
+    if (this.transitioning) return;
+    this.tryTriggerSeal();
     if (this.transitioning) return;
 
     // 2. Оружие и авто-атаки
@@ -810,7 +820,46 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private placeSeal(): void {
+    const x = this.player.x + (this.stage % 2 ? SEAL_OFFSET : -SEAL_OFFSET);
+    const y = this.player.y;
+    const ring = this.add.circle(0, 0, SEAL_RADIUS, 0x38bdf8, 0.07).setStrokeStyle(2, 0x38bdf8, 0.75);
+    const core = this.add.circle(0, 0, SEAL_TRIGGER_RADIUS, 0x0e7490, 0.7).setStrokeStyle(3, 0xa5f3fc);
+    const rune = this.add.text(0, 0, '✧', { fontSize: '34px', color: '#ecfeff' }).setOrigin(0.5);
+    const hint = this.add.text(0, SEAL_TRIGGER_RADIUS + 6, 'Замани врагов в круг\nи встань на знак', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '13px', align: 'center',
+      color: '#cffafe', stroke: '#0f172a', strokeThickness: 3,
+    }).setOrigin(0.5, 0);
+    this.seal = this.add.container(x, y, [ring, core, rune, hint]).setDepth(2);
+  }
+
+  private tryTriggerSeal(): void {
+    const seal = this.seal;
+    if (!seal || Math.hypot(this.player.x - seal.x, this.player.y - seal.y) > SEAL_TRIGGER_RADIUS) return;
+    const { x, y } = seal;
+    const targets = this.enemies.filter(enemy => enemy.alive &&
+      Math.hypot(enemy.sprite.x - x, enemy.sprite.y - y) <= SEAL_RADIUS);
+    if (!targets.length) return;
+
+    this.seal = null;
+    seal.destroy();
+    const burst = this.add.circle(x, y, SEAL_RADIUS, 0xa5f3fc, 0.45).setDepth(5);
+    this.tweens.add({ targets: burst, alpha: 0, duration: 220, onComplete: () => burst.destroy() });
+    for (const enemy of targets) {
+      enemy.hp -= SEAL_DAMAGE;
+      if (enemy.hp <= 0) {
+        this.killEnemy(enemy);
+        if (this.transitioning) break;
+      } else {
+        const angle = Math.atan2(enemy.sprite.y - y, enemy.sprite.x - x);
+        enemy.sprite.x += Math.cos(angle) * SEAL_KNOCKBACK;
+        enemy.sprite.y += Math.sin(angle) * SEAL_KNOCKBACK;
+      }
+    }
+  }
+
   private killEnemy(enemy: Enemy): void {
+    if (!enemy.alive || !enemy.sprite.active) return;
     enemy.alive = false;
     this.kills++;
 
@@ -1379,6 +1428,8 @@ export class GameScene extends Phaser.Scene {
   private advanceStage(reason: 'score' | 'time'): void {
     if (this.transitioning) return;
     this.transitioning = true;
+    this.seal?.destroy();
+    this.seal = null;
 
     // Уничтожаем всех врагов волны и превращаем их в опыт
     for (const e of this.enemies) {
@@ -1441,6 +1492,7 @@ export class GameScene extends Phaser.Scene {
       this.updateHpUI();
 
       // Запуск визуального анонса новой фазы
+      this.placeSeal();
       this.showPhaseStartBanner(this.stage);
 
       this.transitioning = false;
