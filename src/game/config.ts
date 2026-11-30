@@ -8,7 +8,9 @@ export function createGame(parent: string): Phaser.Game {
     parent,
     width: 960,
     height: 640,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#121016',
+    pixelArt: true,
+    roundPixels: true,
     // Первая сцена в массиве запускается автоматически
     scene: [GameScene, GameOverScene],
     scale: {
