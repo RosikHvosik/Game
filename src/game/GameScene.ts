@@ -59,6 +59,14 @@ const BASE_PLAYER_SPEED = 240;
 const BASE_PLAYER_MAX_HP = 100;
 const BASE_SWORD_DAMAGE = 35;
 const BASE_SWORD_COOLDOWN = 650; // мс между ударами меча
+const DASH_DISTANCE = 110;
+const DASH_RADIUS = 28;
+const DASH_COOLDOWN_SEC = 2;
+const DASH_DAMAGE_PER_LEVEL = 32;
+const TRAIL_STEP = 100;
+const TRAIL_OFFSET = 65;
+const TRAIL_RADIUS = 58;
+const TRAIL_DAMAGE_PER_LEVEL = 18;
 const BASE_MAGNET_RADIUS = 100;  // радиус притягивания кристаллов
 
 // Параметры врагов
@@ -130,6 +138,7 @@ export class GameScene extends Phaser.Scene {
 
   // Прокачиваемые навыки
   private skills: Record<string, number> = {
+    dash: 0, trail: 0,
     sword: 1,     // Священный клинок
     orbs: 0,      // Орбитальные сферы
     aura: 0,      // Аура света
@@ -143,6 +152,8 @@ export class GameScene extends Phaser.Scene {
   private orbSprites: Phaser.GameObjects.Image[] = [];
   private orbAngle = 0;
   private auraCircle: Phaser.GameObjects.Arc | null = null;
+  private dashCooldown = 0;
+  private trailDistance = 0;
   private lastSwordTime = 0;
   private lastAuraTick = 0;
   private lastSmiteTime = 0;
@@ -242,8 +253,12 @@ export class GameScene extends Phaser.Scene {
     this.attackTimer = 0;
     this.spawnCooldown = 0;
 
+    this.dashCooldown = 0;
+    this.trailDistance = 0;
+
     // Сброс навыков
     this.skills = {
+      dash: 0, trail: 0,
       sword: 1,
       orbs: 0,
       aura: 0,
@@ -338,7 +353,9 @@ export class GameScene extends Phaser.Scene {
     this.floorTile.tilePositionY = this.cameras.main.scrollY;
 
     // 1. Движение игрока
+    this.dashCooldown = Math.max(0, this.dashCooldown - sec);
     this.handleMovement(sec);
+    if (this.transitioning) return;
 
     // 2. Оружие и авто-атаки
     this.updateWeapons(time, sec);
@@ -388,8 +405,8 @@ export class GameScene extends Phaser.Scene {
     this.key3 = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.THREE);
 
     // Ручной удар кликом мыши (только когда не на паузе и не в меню прокачки)
-    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      if (pointer.leftButtonDown() && !this.isLevelingUp && !this.isPaused) {
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer, targets: Phaser.GameObjects.GameObject[]) => {
+      if (targets.length === 0 && pointer.leftButtonDown() && !this.isLevelingUp && !this.isPaused && !this.transitioning && this.playerHP > 0) {
         this.manualSlash();
       }
     });
@@ -410,7 +427,8 @@ export class GameScene extends Phaser.Scene {
 
     // Блок
     this.isBlocking = this.keyX.isDown || this.keyShift.isDown;
-    this.blockLabel.setText(this.isBlocking ? '🛡 БЛОК (-70% урона)' : '');
+    const dashStatus = this.skills.dash ? (this.dashCooldown > 0 ? `Рывок: ${this.dashCooldown.toFixed(1)} с` : 'Рывок готов') : '';
+    this.blockLabel.setText(this.isBlocking ? '🛡 БЛОК (-70% урона)' : dashStatus);
 
     // Движение без ограничений — бесконечный мир!
     if (dx !== 0 || dy !== 0) {
@@ -418,11 +436,22 @@ export class GameScene extends Phaser.Scene {
       const speed = this.isBlocking ? this.playerSpeed * 0.45 : this.playerSpeed;
       this.player.x += (dx / len) * speed * sec;
       this.player.y += (dy / len) * speed * sec;
+      if (this.skills.trail) {
+        this.trailDistance += speed * sec;
+        if (this.trailDistance >= TRAIL_STEP) {
+          this.trailDistance -= TRAIL_STEP;
+          const x = this.player.x - dx / len * TRAIL_OFFSET;
+          const y = this.player.y - dy / len * TRAIL_OFFSET;
+          const ember = this.add.circle(x, y, TRAIL_RADIUS, 0xf59e0b, 0.4).setDepth(4);
+          this.tweens.add({ targets: ember, alpha: 0, duration: 200, onComplete: () => ember.destroy() });
+          this.hitAlongPath(x, y, 0, 0, 0, TRAIL_RADIUS, TRAIL_DAMAGE_PER_LEVEL * this.skills.trail);
+        }
+      }
     }
 
     // Ручной взмах мечом по пробелу или Z
     if (Phaser.Input.Keyboard.JustDown(this.keySpace) || Phaser.Input.Keyboard.JustDown(this.keyZ)) {
-      this.manualSlash();
+      this.manualSlash(dx, dy);
     }
   }
 
@@ -549,7 +578,37 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private manualSlash(): void {
+  private hitAlongPath(x: number, y: number, dx: number, dy: number, length: number, radius: number, damage: number): void {
+    for (const enemy of this.enemies) {
+      if (this.transitioning) break;
+      if (!enemy.alive) continue;
+      const ex = enemy.sprite.x - x;
+      const ey = enemy.sprite.y - y;
+      const along = Phaser.Math.Clamp(ex * dx + ey * dy, 0, length);
+      if (Math.hypot(ex - along * dx, ey - along * dy) <= radius) {
+        enemy.hp -= damage;
+        if (enemy.hp <= 0) this.killEnemy(enemy);
+      }
+    }
+  }
+
+  private manualSlash(dx = 0, dy = 0): void {
+    if (this.transitioning) return;
+    if (this.skills.dash && this.dashCooldown === 0) {
+      const direction = Math.hypot(dx, dy);
+      const nx = direction ? dx / direction : this.facingX;
+      const ny = direction ? dy / direction : this.facingY;
+      const { x, y } = this.player;
+      this.dashCooldown = DASH_COOLDOWN_SEC;
+      this.player.setPosition(x + nx * DASH_DISTANCE, y + ny * DASH_DISTANCE);
+      this.facingX = nx;
+      this.facingY = ny;
+      const wake = this.add.rectangle((x + this.player.x) / 2, (y + this.player.y) / 2, DASH_DISTANCE, 12, 0x7dd3fc)
+        .setRotation(Math.atan2(ny, nx)).setDepth(4);
+      this.tweens.add({ targets: wake, alpha: 0, duration: 160, onComplete: () => wake.destroy() });
+      this.hitAlongPath(x, y, nx, ny, DASH_DISTANCE, DASH_RADIUS, DASH_DAMAGE_PER_LEVEL * this.skills.dash);
+      if (this.transitioning) return;
+    }
     const swordLvl = this.skills.sword;
     this.performSlash(BASE_SWORD_DAMAGE + (swordLvl - 1) * 15, 80 + swordLvl * 6);
   }
@@ -845,7 +904,7 @@ export class GameScene extends Phaser.Scene {
 
     // Полупрозрачный тёмный фон
     const bg = this.add.rectangle(width / 2, height / 2, width, height, 0x050814, 0.82)
-      .setInteractive(); // блокирует клики под меню
+      .setScrollFactor(0).setInteractive(); // блокирует клики под меню
     this.upgradeModalContainer.add(bg);
 
     // Золотой заголовок
@@ -884,7 +943,7 @@ export class GameScene extends Phaser.Scene {
       // Фон карточки
       const cardBg = this.add.rectangle(cx, cy, cardW, cardH, 0x1e1b4b)
         .setStrokeStyle(2, 0x6366f1)
-        .setInteractive({ useHandCursor: true });
+        .setScrollFactor(0).setInteractive({ useHandCursor: true });
 
       // Наведение на карточку
       cardBg.on('pointerover', () => {
@@ -895,7 +954,10 @@ export class GameScene extends Phaser.Scene {
         cardBg.setFillStyle(0x1e1b4b);
         cardBg.setStrokeStyle(2, 0x6366f1);
       });
-      cardBg.on('pointerdown', () => this.selectUpgrade(skill.id));
+      cardBg.on('pointerdown', () => {
+        cleanup();
+        this.selectUpgrade(skill.id);
+      });
 
       // Иконка и клавиша
       const numKey = this.add.text(cx, cy - 90, `[ ${idx + 1} ]  ${skill.icon}`, {
@@ -978,6 +1040,10 @@ export class GameScene extends Phaser.Scene {
 
   private getRandomSkills(count: number): SkillDef[] {
     const allSkills: SkillDef[] = [
+      { id: 'dash', name: 'Прорыв', icon: '➤', maxLevel: 3,
+        getDescription: lvl => `Ручной удар: рывок сквозь врагов. Урон по пути: ${lvl * DASH_DAMAGE_PER_LEVEL}. Заряд за ${DASH_COOLDOWN_SEC} с.` },
+      { id: 'trail', name: 'Пепельный след', icon: '🔥', maxLevel: 3,
+        getDescription: lvl => `Каждые ${TRAIL_STEP} пикселей бега вспышка позади наносит ${lvl * TRAIL_DAMAGE_PER_LEVEL} урона.` },
       {
         id: 'sword',
         name: 'Священный Меч',
@@ -1031,6 +1097,11 @@ export class GameScene extends Phaser.Scene {
 
     // Фильтруем те, которые ещё не достигли максимального уровня
     const available = allSkills.filter((s) => (this.skills[s.id] || 0) < s.maxLevel);
+    if (this.playerLevel === 2) {
+      const other = available.filter(skill => skill.id !== 'dash' && skill.id !== 'trail');
+      Phaser.Utils.Array.Shuffle(other);
+      return [...allSkills.slice(0, 2), ...other].slice(0, count);
+    }
     Phaser.Utils.Array.Shuffle(available);
     return available.slice(0, count);
   }
@@ -1241,6 +1312,7 @@ export class GameScene extends Phaser.Scene {
 
   private getActiveSkillsList(): string {
     const skillNames: Record<string, string> = {
+      dash: '➤ Прорыв', trail: '🔥 Пепельный след',
       sword: '🗡 Меч',
       orbs: '🔮 Сферы Света',
       aura: '⚡ Аура Света',
