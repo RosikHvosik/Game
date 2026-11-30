@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GameOverData } from './types';
+import { bindTouchControls } from './touchControls';
 import { sfx } from './sfx';
 import { PALETTE, PIXEL_FONT, createPixelPanel, drawPixelFrame, pixelTextStyle } from './pixelUi';
 import {
@@ -324,6 +325,7 @@ export class GameScene extends Phaser.Scene {
   private pauseModalContainer: Phaser.GameObjects.Container | null = null;
 
   // Управление
+  private touch!: ReturnType<typeof bindTouchControls>;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<'up' | 'down' | 'left' | 'right', Phaser.Input.Keyboard.Key>;
   private keyZ!: Phaser.Input.Keyboard.Key;
@@ -573,6 +575,12 @@ export class GameScene extends Phaser.Scene {
 
     // 5. Управление
     this.setupControls();
+    this.touch = bindTouchControls(
+      () => !this.isPaused && !this.isLevelingUp && !this.transitioning && this.playerHP > 0,
+      () => this.manualSlash(this.touch.state.x, this.touch.state.y),
+      () => this.togglePause(),
+    );
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.touch.destroy());
 
     // 6. Таймер обратного отсчёта зала (раз в секунду)
     this.time.addEvent({
@@ -714,8 +722,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleMovement(sec: number): void {
-    let dx = 0;
-    let dy = 0;
+    let dx = this.touch.state.x;
+    let dy = this.touch.state.y;
+    if (dx || dy) {
+      this.facingX = dx;
+      this.facingY = dy;
+    }
 
     if (this.cursors.left.isDown  || this.wasd.left.isDown)  { dx -= 1; this.facingX = -1; this.facingY = 0; }
     if (this.cursors.right.isDown || this.wasd.right.isDown) { dx += 1; this.facingX =  1; this.facingY = 0; }
@@ -734,7 +746,7 @@ export class GameScene extends Phaser.Scene {
     this.shieldBuffLeft = Math.max(0, this.shieldBuffLeft - sec);
     this.updateBuffUI();
 
-    this.isBlocking = this.keyX.isDown || this.keyShift.isDown;
+    this.isBlocking = this.touch.state.blocking || this.keyX.isDown || this.keyShift.isDown;
     if (this.isBlocking && !this.wasBlocking && this.skills.parry > 0) {
       this.parryWindowLeft = PARRY_WINDOW_SEC;
     }
@@ -1896,6 +1908,7 @@ export class GameScene extends Phaser.Scene {
       this.healPlayer(10);
       return;
     }
+    this.touch.reset();
     this.isLevelingUp = true;
     this.time.paused = true;
     this.anims.pauseAll();
@@ -2128,6 +2141,7 @@ export class GameScene extends Phaser.Scene {
 
   private pauseGame(): void {
     if (this.isPaused) return;
+    this.touch.reset();
     this.isPaused = true;
     this.time.paused = true;
     this.anims.pauseAll();
@@ -2201,12 +2215,14 @@ export class GameScene extends Phaser.Scene {
     const soundLabel = () => (sfx.muted ? '🔇 Звук: ВЫКЛ' : '🔊 Звук: ВКЛ');
     const soundPanel = createPixelPanel(this, width / 2 + 210, height / 2 - 255, 134, 28, PALETTE.panelInner, PALETTE.bronzeBorder, PALETTE.gold, 0.96);
     const soundBtn = this.add.text(width / 2 + 210, height / 2 - 255, soundLabel(), pixelTextStyle('12px', PALETTE.parchment))
-      .setOrigin(0.5).setInteractive({ useHandCursor: true });
-    soundBtn.on('pointerdown', () => {
-      sfx.toggleMute();
-      soundBtn.setText(soundLabel());
-    });
-    this.pauseModalContainer.add([soundPanel, soundBtn]);
+      .setOrigin(0.5);
+    const soundHit = this.add.rectangle(width / 2 + 210, height / 2 - 255, 134, 34, 0, 0)
+      .setScrollFactor(0).setInteractive({ useHandCursor: true });
+    const refreshSound = () => soundBtn.setText(soundLabel());
+    sfx.addEventListener('change', refreshSound);
+    soundBtn.once('destroy', () => sfx.removeEventListener('change', refreshSound));
+    soundHit.on('pointerdown', () => sfx.toggleMute());
+    this.pauseModalContainer.add([soundPanel, soundBtn, soundHit]);
 
     // 6. Большая кнопка "ПРОДОЛЖИТЬ"
     const btnW = 310;
@@ -2381,6 +2397,7 @@ export class GameScene extends Phaser.Scene {
       }
       return;
     }
+    this.touch.reset();
     this.transitioning = true;
     this.telegraphGfx.clear();
     sfx.stageClear();
@@ -2555,6 +2572,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private endGame(victory: boolean): void {
+    this.touch.reset();
     this.transitioning = true;
     if (!victory && this.player.active) {
       this.player.clearTint();
@@ -2658,7 +2676,7 @@ export class GameScene extends Phaser.Scene {
     this.add.text(
       width / 2,
       height - 11,
-      'WASD/Стрелки: бег | ПРОБЕЛ/ЛКМ: удар | X/SHIFT: блок (-70%) | ESC/P: пауза | K: тест (+50)',
+      window.matchMedia('(any-pointer: coarse)').matches ? 'Стик: движение | Удар: атака | Удерживайте Блок для защиты' : 'WASD/Стрелки: бег | ПРОБЕЛ/ЛКМ: удар | X/SHIFT: блок (-70%) | ESC/P: пауза | K: тест (+50)',
       pixelTextStyle('11px', PALETTE.parchmentMuted),
     ).setOrigin(0.5).setScrollFactor(0).setDepth(40);
 

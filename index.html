@@ -8,8 +8,16 @@
   </head>
   <body>
     <main id="app">
-      <p class="keyboard-hint">Для движения нужна клавиатура: WASD или стрелки.</p>
       <div id="game"></div>
+      <section id="touch-controls" aria-label="Управление игрой" hidden>
+        <div id="move-pad" aria-label="Движение"><span></span></div>
+        <div class="touch-actions">
+          <button id="touch-attack" type="button">Удар</button>
+          <button id="touch-block" type="button">Блок</button>
+          <button id="touch-pause" type="button">Пауза</button>
+          <button id="touch-sound" type="button">Звук: вкл</button>
+        </div>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

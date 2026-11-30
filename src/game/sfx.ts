@@ -5,7 +5,8 @@
 
 type ToneType = OscillatorType;
 
-class SoundEffects {
+class SoundEffects extends EventTarget {
+  private output: GainNode | null = null;
   private ctx: AudioContext | null = null;
   private _muted = false;
 
@@ -15,7 +16,14 @@ class SoundEffects {
 
   toggleMute(): boolean {
     this._muted = !this._muted;
+    if (this.output) this.output.gain.value = this._muted ? 0 : 1;
+    if (!this._muted) this.unlock();
+    this.dispatchEvent(new Event('change'));
     return this._muted;
+  }
+
+  unlock(): void {
+    this.getContext();
   }
 
   private getContext(): AudioContext | null {
@@ -25,9 +33,11 @@ class SoundEffects {
         ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.output = this.ctx.createGain();
+      this.output.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
@@ -54,7 +64,7 @@ class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.output!);
     osc.start(now);
     osc.stop(now + durationSec);
   }
