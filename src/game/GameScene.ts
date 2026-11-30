@@ -1259,12 +1259,12 @@ export class GameScene extends Phaser.Scene {
   private tickSecond(): void {
     if (this.isPaused || this.isLevelingUp || this.playerHP <= 0 || this.transitioning) return;
 
-    this.stageTimer--;
+    this.stageTimer = Math.max(0, this.stageTimer - 1);
     const min = Math.floor(this.stageTimer / 60);
     const sec = this.stageTimer % 60;
     this.timerText.setText(`⏳ ${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`);
 
-    if (this.stageTimer <= 0) {
+    if (this.stageTimer === 0 && this.stage > 1) {
       this.advanceStage('time');
     }
   }
