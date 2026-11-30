@@ -167,6 +167,7 @@ export class GameScene extends Phaser.Scene {
 
   // UI (с setScrollFactor(0))
   private xpFill!: Phaser.GameObjects.Rectangle;
+  private pickupText!: Phaser.GameObjects.Text;
   private xpText!: Phaser.GameObjects.Text;
   private hpFill!: Phaser.GameObjects.Rectangle;
   private hpText!: Phaser.GameObjects.Text;
@@ -260,6 +261,11 @@ export class GameScene extends Phaser.Scene {
 
     // 2. Игрок
     this.player = this.add.image(0, 0, 'player').setDepth(10);
+
+    this.pickupText = this.add.text(0, 0, '', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '18px', fontStyle: 'bold',
+      color: '#7ef9ff', stroke: '#0f172a', strokeThickness: 3,
+    }).setOrigin(0.5).setDepth(20).setAlpha(0);
 
     // 3. Камера плавно следует за Принцем
     this.cameras.main.startFollow(this.player, true, 0.08, 0.08);
@@ -777,6 +783,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateCrystals(sec: number): void {
+    let earnedXP = 0;
     const magnetRadius = BASE_MAGNET_RADIUS + this.skills.magnet * 65;
 
     for (const c of this.crystals) {
@@ -798,10 +805,19 @@ export class GameScene extends Phaser.Scene {
         c.collected = true;
         c.sprite.destroy();
         this.totalCrystals++;
+        earnedXP += c.xpValue;
         this.addXP(c.xpValue);
       }
     }
     this.crystals = this.crystals.filter((c) => !c.collected);
+    if (earnedXP > 0) {
+      this.tweens.killTweensOf(this.pickupText);
+      this.pickupText.setText(`+${earnedXP} XP`).setPosition(this.player.x, this.player.y - 28).setAlpha(1);
+      this.tweens.add({
+        targets: this.pickupText, y: this.pickupText.y - 26, alpha: 0,
+        duration: 600, ease: 'Cubic.easeOut',
+      });
+    }
   }
 
   private addXP(amount: number): void {
