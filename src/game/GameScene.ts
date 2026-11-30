@@ -1989,9 +1989,11 @@ export class GameScene extends Phaser.Scene {
 
     const cleanup = () => {
       window.removeEventListener('keydown', onKey);
+      this.events.off(Phaser.Scenes.Events.SHUTDOWN, cleanup);
     };
 
     window.addEventListener('keydown', onKey);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
   }
 
   private selectUpgrade(skillId: string): void {
