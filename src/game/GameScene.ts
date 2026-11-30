@@ -546,6 +546,7 @@ export class GameScene extends Phaser.Scene {
 
     // 1. Бесконечная карта (TileSprite)
     this.ensureAnimations();
+    this.time.paused = false;
     this.anims.resumeAll();
     this.floorTile = this.add.tileSprite(0, 0, width, height, 'floor')
       .setOrigin(0)
@@ -1896,6 +1897,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.isLevelingUp = true;
+    this.time.paused = true;
     this.anims.pauseAll();
     sfx.levelUp();
     const { width, height } = this.scale;
@@ -2007,6 +2009,7 @@ export class GameScene extends Phaser.Scene {
     this.upgradeModalContainer?.destroy();
     this.upgradeModalContainer = null;
     this.isLevelingUp = false;
+    this.time.paused = this.isPaused;
     if (!this.isPaused) this.anims.resumeAll();
     this.updateHpUI();
     this.claimLevels();
@@ -2124,6 +2127,7 @@ export class GameScene extends Phaser.Scene {
   private pauseGame(): void {
     if (this.isPaused) return;
     this.isPaused = true;
+    this.time.paused = true;
     this.anims.pauseAll();
     this.pauseStartTime = performance.now();
 
@@ -2287,6 +2291,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.isPaused = false;
+    this.time.paused = this.isLevelingUp;
     if (!this.isLevelingUp) this.anims.resumeAll();
     this.checkStageProgress();
   }
