@@ -47,7 +47,7 @@ const STAGES_INFO: Record<number, StageInfo> = {
   3: {
     name: '🔥 ФАЗА 3: ФИНАЛЬНЫЙ ШТУРМ! 🔥',
     badge: 'ФАЗА 3/3: ФИНАЛЬНЫЙ ШТУРМ',
-    subtitle: '☠ Орда Командиров Небес! Наберите 300 очков или продержитесь до победы!',
+    subtitle: '☠ Орда Командиров Небес! Наберите 300 очков или дождитесь конца таймера, чтобы вызвать маршала!',
     color: '#f87171',
     stroke: '#991b1b',
     floorTint: 0xff9494, // Багрово-алый пол
@@ -83,6 +83,8 @@ const SCOUT_BASE_HP = 22;
 const SCOUT_BASE_SPEED = 145;
 const SCOUT_BASE_DAMAGE = 7;
 
+const MARSHAL_HP_MULTIPLIER = 3;
+const MARSHAL_SCALE = 2.2;
 const COMMANDER_BASE_HP = 140;
 const COMMANDER_BASE_SPEED = 60;
 const COMMANDER_BASE_DAMAGE = 18;
@@ -158,6 +160,7 @@ export class GameScene extends Phaser.Scene {
   private orbSprites: Phaser.GameObjects.Image[] = [];
   private orbAngle = 0;
   private auraCircle: Phaser.GameObjects.Arc | null = null;
+  private finalBoss: Enemy | null = null;
   private seal: Phaser.GameObjects.Container | null = null;
   private dashCooldown = 0;
   private trailDistance = 0;
@@ -246,6 +249,7 @@ export class GameScene extends Phaser.Scene {
     this.nextLevelXP = 20;
     this.isLevelingUp = false;
     this.stage = 1;
+    this.finalBoss = null;
     this.stageTimer = STAGE_DURATION_SEC;
     this.kills = 0;
     this.totalCrystals = 0;
@@ -369,6 +373,7 @@ export class GameScene extends Phaser.Scene {
 
     // 2. Оружие и авто-атаки
     this.updateWeapons(time, sec);
+    if (this.transitioning) return;
 
     // 3. Таймер визуализации удара
     this.updateAttackVisual(delta);
@@ -695,7 +700,7 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private spawnSingleEnemy(progress: number): void {
+  private spawnSingleEnemy(progress: number, marshal = false): Enemy {
     // Враги появляются по кругу за краем экрана (на расстоянии 550–650px)
     const angle = Math.random() * Math.PI * 2;
     const distance = Phaser.Math.Between(550, 650);
@@ -706,7 +711,9 @@ export class GameScene extends Phaser.Scene {
     let type: EnemyType = 'guard';
     const roll = Math.random();
 
-    if (this.stage === 1) {
+    if (marshal) {
+      type = 'commander';
+    } else if (this.stage === 1) {
       // Фаза 1: в основном обычные стражи для комфортного старта и набора очков
       if (progress > 0.6 && roll < 0.25) {
         type = 'scout';
@@ -735,11 +742,11 @@ export class GameScene extends Phaser.Scene {
 
     const sprite = this.add.image(x, y, type === 'commander' ? 'guard' : type).setDepth(8);
     if (type === 'commander') {
-      sprite.setScale(1.4);
-      sprite.setTint(0xfacc15); // Золотой оттенок для командира
+      sprite.setScale(marshal ? MARSHAL_SCALE : 1.4);
+      sprite.setTint(marshal ? 0xfb7185 : 0xfacc15); // Золотой оттенок для командира
     }
 
-    const bw = type === 'commander' ? 44 : type === 'guard' ? 34 : 26;
+    const bw = marshal ? 76 : type === 'commander' ? 44 : type === 'guard' ? 34 : 26;
     const hpBarBg = this.add.rectangle(x, y - 28, bw + 2, 6, 0x0f172a).setDepth(11);
     const hpBar = this.add.rectangle(x, y - 28, bw, 4, 0x22c55e).setDepth(12);
 
@@ -753,7 +760,7 @@ export class GameScene extends Phaser.Scene {
       speed = SCOUT_BASE_SPEED * (1 + (this.stage - 1) * 0.1);
       damage = SCOUT_BASE_DAMAGE * stageMultiplier;
     } else if (type === 'commander') {
-      maxHp = COMMANDER_BASE_HP * stageMultiplier;
+      maxHp = COMMANDER_BASE_HP * stageMultiplier * (marshal ? MARSHAL_HP_MULTIPLIER : 1);
       speed = COMMANDER_BASE_SPEED;
       damage = COMMANDER_BASE_DAMAGE * stageMultiplier;
     } else {
@@ -762,7 +769,7 @@ export class GameScene extends Phaser.Scene {
       damage = GUARD_BASE_DAMAGE * stageMultiplier;
     }
 
-    this.enemies.push({
+    const enemy: Enemy = {
       sprite,
       hpBarBg,
       hpBar,
@@ -774,7 +781,9 @@ export class GameScene extends Phaser.Scene {
       lastHitTime: 0,
       lastOrbHitTime: 0,
       alive: true,
-    });
+    };
+    this.enemies.push(enemy);
+    return enemy;
   }
 
   // ================================================================
@@ -879,6 +888,7 @@ export class GameScene extends Phaser.Scene {
     enemy.hpBarBg.destroy();
     enemy.sprite.destroy();
     this.updateStatsUI();
+    if (enemy === this.finalBoss && !this.transitioning && this.playerHP > 0) this.endGame(true);
   }
 
   // ================================================================
@@ -1396,6 +1406,7 @@ export class GameScene extends Phaser.Scene {
   private tickSecond(): void {
     if (this.isPaused || this.isLevelingUp || this.playerHP <= 0 || this.transitioning) return;
 
+    if (this.finalBoss) return;
     this.stageTimer = Math.max(0, this.stageTimer - 1);
     const min = Math.floor(this.stageTimer / 60);
     const sec = this.stageTimer % 60;
@@ -1427,6 +1438,14 @@ export class GameScene extends Phaser.Scene {
 
   private advanceStage(reason: 'score' | 'time'): void {
     if (this.transitioning) return;
+    if (this.stage === TOTAL_STAGES) {
+      if (!this.finalBoss) {
+        this.finalBoss = this.spawnSingleEnemy(1, true);
+        this.timerText.setText('⚔ Босс');
+        this.updateTargetUI();
+      }
+      return;
+    }
     this.transitioning = true;
     this.seal?.destroy();
     this.seal = null;
@@ -1441,12 +1460,6 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.enemies = [];
-
-    if (this.stage >= TOTAL_STAGES) {
-      // Победа во всей игре!
-      this.endGame(true);
-      return;
-    }
 
     const { width, height } = this.scale;
     const nextStage = this.stage + 1;
@@ -1735,8 +1748,8 @@ export class GameScene extends Phaser.Scene {
       this.targetText.setText(`🎯 До Фазы 3: ${this.score}/${STAGE_2_TARGET_SCORE} очков (осталось: ${remaining})`);
       this.targetText.setColor('#facc15');
     } else {
-      const remaining = Math.max(0, STAGE_3_TARGET_SCORE - this.score);
-      this.targetText.setText(`🔥 Финал: ${this.score}/${STAGE_3_TARGET_SCORE} очков или выжить!`);
+      this.targetText.setText(this.finalBoss ? 'Победите Небесного маршала' :
+        `Вызов маршала: ${this.score}/${STAGE_3_TARGET_SCORE} очков или доживите до конца таймера`);
       this.targetText.setColor('#f87171');
     }
   }
