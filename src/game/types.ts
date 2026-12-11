@@ -7,4 +7,6 @@ export interface GameOverData {
   level: number;
   crystals: number;
   score?: number;
+  runId?: string;
+  durationSec?: number;
 }

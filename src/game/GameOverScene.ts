@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { GameOverData } from './types';
-import { PALETTE, createPixelPanel, pixelTextStyle } from './pixelUi';
+import { PALETTE, createOrnamentDivider, createPixelPanel, drawPixelFrame, pixelTextStyle } from './pixelUi';
+import { track } from './analytics';
 
 /**
  * Экран конца игры — победа или смерть в средневековом dark-fantasy оформлении.
@@ -41,18 +42,20 @@ export class GameOverScene extends Phaser.Scene {
     }
 
     if (victory) {
-      this.add.text(width / 2, height * 0.36, '✦  СВОБОДА  ✦', pixelTextStyle('42px', PALETTE.goldCss, PALETTE.goldStrokeCss, 5)).setOrigin(0.5);
+      this.add.text(width / 2, height * 0.35, 'СВОБОДА', pixelTextStyle('42px', PALETTE.goldCss, PALETTE.goldStrokeCss, 5)).setOrigin(0.5);
+      createOrnamentDivider(this, width / 2, height * 0.415, 420, PALETTE.bronzeBorder, PALETTE.gold);
       this.add.text(
         width / 2,
-        height * 0.48,
+        height * 0.485,
         'Принц покинул Небесное Царство.\nОтныне каждый его день — настоящий.',
         { ...pixelTextStyle('17px', PALETTE.parchment), align: 'center', lineSpacing: 8 },
       ).setOrigin(0.5);
     } else {
-      this.add.text(width / 2, height * 0.36, 'ПОВЕРЖЕН', pixelTextStyle('42px', PALETTE.crimsonCss, PALETTE.crimsonStrokeCss, 5)).setOrigin(0.5);
+      this.add.text(width / 2, height * 0.35, 'ПОВЕРЖЕН', pixelTextStyle('42px', PALETTE.crimsonCss, PALETTE.crimsonStrokeCss, 5)).setOrigin(0.5);
+      createOrnamentDivider(this, width / 2, height * 0.415, 420, PALETTE.crimson, PALETTE.crimsonBright);
       this.add.text(
         width / 2,
-        height * 0.48,
+        height * 0.485,
         'Стражи не пропустили Принца.\nНебесное Царство держит его в плену.',
         { ...pixelTextStyle('17px', PALETTE.parchmentMuted), align: 'center', lineSpacing: 8 },
       ).setOrigin(0.5);
@@ -60,26 +63,56 @@ export class GameOverScene extends Phaser.Scene {
 
     // Статистика в пергаментно-бронзовой плашке
     createPixelPanel(this, width / 2, height * 0.65, 560, 102, PALETTE.panelInner, PALETTE.bronzeMuted, PALETTE.gold, 0.96);
-    const scoreStr = this.resultData.score !== undefined ? `  |  ★ Очки: ${this.resultData.score}` : '';
+    const scoreStr = this.resultData.score !== undefined ? `  |  Очки: ${this.resultData.score}` : '';
+    const durStr = this.resultData.durationSec !== undefined ? `  |  Время: ${this.resultData.durationSec} с` : '';
     this.add.text(
       width / 2,
       height * 0.65,
-      `Фаз пройдено: ${this.resultData.roomsCleared} / 3\nУровень Принца: ${this.resultData.level}  |  Кристаллов: ${this.resultData.crystals}${scoreStr}\nСтражей повержено: ${this.resultData.kills}`,
+      `Фаз пройдено: ${this.resultData.roomsCleared} / 3${durStr}\nУровень Принца: ${this.resultData.level}  |  Осколки: ${this.resultData.crystals}${scoreStr}\nСтражей повержено: ${this.resultData.kills}`,
       { ...pixelTextStyle('16px', PALETTE.parchment), align: 'center', lineSpacing: 7 },
     ).setOrigin(0.5);
 
     // Кнопка рестарта в бронзовой рамке
-    createPixelPanel(this, width / 2, height * 0.80, 440, 38, PALETTE.panelInner, PALETTE.bronzeBorder, PALETTE.goldBright, 0.96);
-    this.add.text(
+    const btnY = height * 0.80;
+    const btnFrame = createPixelPanel(this, width / 2, btnY, 440, 38, PALETTE.panelInner, PALETTE.bronzeBorder, PALETTE.goldBright, 0.96);
+    const btnText = this.add.text(
       width / 2,
-      height * 0.80,
-      '▶  ПРОБЕЛ или КЛИК — СЫГРАТЬ СНОВА',
+      btnY,
+      'ПРОБЕЛ ИЛИ КЛИК — НОВЫЙ ЗАБЕГ',
       pixelTextStyle('14px', PALETTE.goldCss),
     ).setOrigin(0.5);
+    const btnHit = this.add.rectangle(width / 2, btnY, 440, 38, 0x000000, 0).setInteractive({ useHandCursor: true });
+    btnHit.on('pointerover', () => {
+      drawPixelFrame(btnFrame, width / 2, btnY, 440, 38, PALETTE.panelHover, PALETTE.gold, PALETTE.goldBright, 0.99);
+      btnText.setColor(PALETTE.parchment);
+    });
+    btnHit.on('pointerout', () => {
+      drawPixelFrame(btnFrame, width / 2, btnY, 440, 38, PALETTE.panelInner, PALETTE.bronzeBorder, PALETTE.goldBright, 0.96);
+      btnText.setColor(PALETTE.goldCss);
+    });
+
+    this.add.text(
+      width / 2,
+      height * 0.875,
+      'Собирается анонимная игровая статистика (без личных данных)',
+      pixelTextStyle('10px', PALETTE.parchmentDim),
+    ).setOrigin(0.5);
+
+    let restarted = false;
+    const restartRun = () => {
+      if (restarted) return;
+      restarted = true;
+      track('restart', {
+        prev_run_id: this.resultData.runId ?? '',
+        prev_outcome: victory ? 'victory' : 'defeat',
+        prev_score: this.resultData.score ?? 0,
+      });
+      this.scene.start('GameScene');
+    };
 
     if (this.input.keyboard) {
-      this.input.keyboard.once('keydown-SPACE', () => this.scene.start('GameScene'));
+      this.input.keyboard.once('keydown-SPACE', restartRun);
     }
-    this.input.once('pointerdown', () => this.scene.start('GameScene'));
+    this.input.once('pointerdown', restartRun);
   }
 }

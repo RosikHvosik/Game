@@ -98,6 +98,33 @@ export function drawPixelFrame(
   gfx.fillRect(x + rw - 3, y + rh - 3, 4, 4);
 }
 
+/**
+ * Рисует тонкий средневековый орнамент-разделитель с центральной заклёпкой.
+ */
+export function createOrnamentDivider(
+  scene: Phaser.Scene,
+  cx: number,
+  cy: number,
+  w: number,
+  lineColor: number = PALETTE.bronzeBorder,
+  gemColor: number = PALETTE.gold,
+): Phaser.GameObjects.Graphics {
+  const gfx = scene.add.graphics();
+  const half = Math.round(w / 2);
+  const y = Math.round(cy);
+
+  gfx.fillStyle(lineColor, 0.9);
+  gfx.fillRect(cx - half, y, w, 2);
+  gfx.fillStyle(gemColor, 1);
+  gfx.fillRect(cx - half, y - 1, 4, 4);
+  gfx.fillRect(cx + half - 4, y - 1, 4, 4);
+  gfx.fillRect(cx - 4, y - 3, 8, 8);
+  gfx.fillStyle(PALETTE.bgDeep, 1);
+  gfx.fillRect(cx - 2, y - 1, 4, 4);
+
+  return gfx;
+}
+
 export function createPixelPanel(
   scene: Phaser.Scene,
   cx: number,

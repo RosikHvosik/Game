@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import { GameOverData } from './types';
 import { bindTouchControls } from './touchControls';
 import { sfx } from './sfx';
-import { PALETTE, PIXEL_FONT, createPixelPanel, drawPixelFrame, pixelTextStyle } from './pixelUi';
+import { createRunId, track } from './analytics';
+import { PALETTE, PIXEL_FONT, createOrnamentDivider, createPixelPanel, drawPixelFrame, pixelTextStyle } from './pixelUi';
 import {
   drawBlockShield,
   drawRuneAura,
@@ -18,7 +19,7 @@ import {
 // КОНСТАНТЫ БАЛАНСА VAMPIRE SURVIVORS
 // ================================================================
 
-const INTRO_RAMP_SEC = 60;
+const INTRO_RAMP_SEC = 90;
 const WAVE_DURATION_SEC = 330;
 const SCORE_GATE_REMAINING_SEC = 30;
 const TOTAL_STAGES = 3;
@@ -34,10 +35,10 @@ const FLANK_WEIGHT = 0.8;
 const BALANCE = {
   guardBaseSpeed: 75,
   baseSpawnIntervalMs: 750,
-  stage2Score: 50,
+  stage2Score: 260,
 };
-const STAGE_2_TARGET_SCORE = 1400;
-const STAGE_3_TARGET_SCORE = 3200;
+const STAGE_2_TARGET_SCORE = 1800;
+const STAGE_3_TARGET_SCORE = 4000;
 
 interface StageInfo {
   name: string;
@@ -50,24 +51,24 @@ interface StageInfo {
 
 const STAGES_INFO: Record<number, StageInfo> = {
   1: {
-    name: 'ФАЗА 1: ПРОБУЖДЕНИЕ ПРИНЦА',
-    badge: 'ФАЗА 1/3: ПРОБУЖДЕНИЕ',
+    name: 'ФАЗА 1 — ПРОБУЖДЕНИЕ ПРИНЦА',
+    badge: 'ФАЗА 1/3 · ПРОБУЖДЕНИЕ',
     get subtitle() { return `Цель: ${BALANCE.stage2Score} очков для вызова Фазы 2 (собирайте кристаллы и бейте стражей)`; },
     color: PALETTE.sapphireCss,
     stroke: PALETTE.sapphireStrokeCss,
     floorTint: 0xffffff,
   },
   2: {
-    name: '⚡ ВНИМАНИЕ: ФАЗА 2 — ВОССТАНИЕ НЕБЕС! ⚡',
-    badge: 'ФАЗА 2/3: ВОССТАНИЕ НЕБЕС',
+    name: 'ФАЗА 2 — ВОССТАНИЕ НЕБЕС',
+    badge: 'ФАЗА 2/3 · ВОССТАНИЕ НЕБЕС',
     subtitle: 'Фланкеры обходят сбоку. Позже в бой вступят тараны.',
     color: PALETTE.goldCss,
     stroke: PALETTE.goldStrokeCss,
     floorTint: 0xffdf70, // Золотисто-янтарный небесный пол
   },
   3: {
-    name: '🔥 ФАЗА 3: ФИНАЛЬНЫЙ ШТУРМ! 🔥',
-    badge: 'ФАЗА 3/3: ФИНАЛЬНЫЙ ШТУРМ',
+    name: 'ФАЗА 3 — ФИНАЛЬНЫЙ ШТУРМ',
+    badge: 'ФАЗА 3/3 · ФИНАЛЬНЫЙ ШТУРМ',
     subtitle: 'Тараны и командиры наступают вместе. Выдержите осаду до выхода маршала.',
     color: PALETTE.crimsonCss,
     stroke: PALETTE.crimsonStrokeCss,
@@ -85,7 +86,7 @@ const SLASH_DURATION_MS = 150;
 const SEAL_OFFSET = 225;
 const SEAL_TRIGGER_RADIUS = 36;
 const SEAL_RADIUS = 145;
-const SEAL_DAMAGE = 65;
+const SEAL_DAMAGE = 95;
 const SEAL_KNOCKBACK = 95;
 
 const DASH_DISTANCE = 110;
@@ -116,7 +117,7 @@ const SCOUT_BASE_HP = 22;
 const SCOUT_BASE_SPEED = 145;
 const SCOUT_BASE_DAMAGE = 7;
 
-const MARSHAL_HP_MULTIPLIER = 3;
+const MARSHAL_HP_MULTIPLIER = 7;
 const MARSHAL_SCALE = 2.2;
 const COMMANDER_BASE_HP = 140;
 const COMMANDER_BASE_SPEED = 60;
@@ -136,8 +137,8 @@ const JUGGERNAUT_BASE_DAMAGE = 16;
 const JUGGERNAUT_BLAST_RADIUS = 95;
 const JUGGERNAUT_BLAST_DELAY_MS = 650;
 
-const ALTAR_SPAWN_FIRST_SEC = 18;
-const ALTAR_SPAWN_INTERVAL_SEC = 34;
+const ALTAR_SPAWN_FIRST_SEC = 24;
+const ALTAR_SPAWN_INTERVAL_SEC = 40;
 const ALTAR_ACTIVATE_RADIUS = 46;
 const ALTAR_AMBUSH_CHANCE = 0.72;
 const ALTAR_BUFF_DURATION_SEC = 12;
@@ -298,6 +299,11 @@ export class GameScene extends Phaser.Scene {
   private totalCrystals = 0;
   private score = 0;
   private transitioning = false;
+  private runId = '';
+  private runElapsedSec = 0;
+  private phase2Tracked = false;
+  private phase3Tracked = false;
+  private gameOverTracked = false;
 
   // Бесконечная карта
   private floorTile!: Phaser.GameObjects.TileSprite;
@@ -502,6 +508,11 @@ export class GameScene extends Phaser.Scene {
     this.totalCrystals = 0;
     this.score = 0;
     this.transitioning = false;
+    this.runId = createRunId();
+    this.runElapsedSec = 0;
+    this.phase2Tracked = false;
+    this.phase3Tracked = false;
+    this.gameOverTracked = false;
     this.enemies = [];
     this.crystals = [];
     this.firePatches = [];
@@ -608,16 +619,21 @@ export class GameScene extends Phaser.Scene {
       this.game.events.off(Phaser.Core.Events.BLUR, onBlur);
     });
 
-    // 9. Торжественный запуск Фазы 1
+    // 9. Торжественный запуск Фазы 1 и событие старта попытки
     this.placeSeal();
     this.showPhaseStartBanner(1);
+    track('game_start', {
+      run_id: this.runId,
+      stage: 1,
+      touch_device: window.matchMedia('(any-pointer: coarse)').matches,
+    });
   }
 
   // ---------------------------------------------------------------
   // ОСНОВНОЙ ЦИКЛ ОБНОВЛЕНИЯ (каждый кадр)
   // ---------------------------------------------------------------
   update(time: number, delta: number): void {
-    const testScorePressed = Phaser.Input.Keyboard.JustDown(this.keyK);
+    const testScorePressed = import.meta.env.DEV && Phaser.Input.Keyboard.JustDown(this.keyK);
 
     // Обработка клавиш паузы (ESC и P)
     if (Phaser.Input.Keyboard.JustDown(this.keyEsc) || Phaser.Input.Keyboard.JustDown(this.keyP)) {
@@ -637,6 +653,7 @@ export class GameScene extends Phaser.Scene {
 
     // Ограничиваем шаг времени максимум 50 мс для защиты от "телепортации" при лагах или выходе из сна
     const sec = Math.min(delta / 1000, 0.05);
+    this.runElapsedSec += sec;
 
     // Сдвиг бесконечного пола синхронно с камерой
     this.floorTile.tilePositionX = this.cameras.main.scrollX;
@@ -759,11 +776,11 @@ export class GameScene extends Phaser.Scene {
     }
     const dashStatus = this.skills.dash ? (this.dashCooldown > 0 ? `Рывок: ${this.dashCooldown.toFixed(1)} с` : 'Рывок готов') : '';
     const blockHint = this.parryWindowLeft > 0
-      ? '✦ ОКНО ПАРИРОВАНИЯ!'
+      ? 'ОКНО ПАРИРОВАНИЯ!'
       : this.isBlocking
-        ? '🛡 БЛОК (-70% УРОНА)'
+        ? 'ЩИТ: -70% УРОНА'
         : this.parryEmpowerLeft > 0
-          ? '⚔ ОТВЕТНЫЙ УДАР (x1.75)'
+          ? 'ОТВЕТНЫЙ УДАР (x1.75)'
           : dashStatus;
     this.blockLabel.setText(blockHint);
 
@@ -1228,13 +1245,17 @@ export class GameScene extends Phaser.Scene {
       const progress = 1 - this.stageTimer / duration; // 0.0 -> 1.0
 
       // Интервал спавна: в Фазе 2 и 3 враги прибывают существенно быстрее
-      const stageSpeedBonus = (this.stage - 1) * 140;
-      const baseInterval = Math.max(160, BALANCE.baseSpawnIntervalMs - progress * 400 - stageSpeedBonus);
+      const stageSpeedBonus = (this.stage - 1) * 115;
+      const baseInterval = Math.max(170, BALANCE.baseSpawnIntervalMs - progress * 400 - stageSpeedBonus);
       this.spawnCooldown = baseInterval;
 
       // Количество спавнящихся за раз врагов
-      let count = progress > 0.6 ? 2 : 1;
-      if (this.stage === 3 || (this.stage === 2 && progress >= 0.2)) count = progress > 0.5 ? 3 : 2;
+      let count = progress > 0.5 ? 2 : 1;
+      if (this.stage === 2) {
+        count = progress > 0.6 ? 3 : 2;
+      } else if (this.stage >= 3) {
+        count = progress > 0.7 ? 4 : progress > 0.25 ? 3 : 2;
+      }
       this.enemies = this.enemies.filter(enemy => {
         if (!enemy.alive) return false;
         if (enemy === this.finalBoss || enemy.isAltarBoss || Math.hypot(enemy.sprite.x - this.player.x, enemy.sprite.y - this.player.y) <= RETIRE_DISTANCE) return true;
@@ -1273,9 +1294,9 @@ export class GameScene extends Phaser.Scene {
       type = 'commander';
     } else if (this.stage === 1) {
       // Фаза 1: в основном стражи, затем подключаются разведчики и редкие жрецы
-      if (progress > 0.7 && roll < 0.14) {
+      if (progress > 0.65 && roll < 0.16) {
         type = 'acolyte';
-      } else if (progress > 0.55 && roll < 0.34) {
+      } else if (progress > 0.35 && roll < 0.38) {
         type = 'scout';
       } else {
         type = 'guard';
@@ -1318,35 +1339,36 @@ export class GameScene extends Phaser.Scene {
     const hpBarBg = this.add.rectangle(x, y - 28, bw + 2, 6, PALETTE.bgDeep).setDepth(11);
     const hpBar = this.add.rectangle(x, y - 28, bw, 4, PALETTE.emerald).setDepth(12);
 
-    const stageMultiplier = 1 + (this.stage - 1) * 0.35;
+    const hpMultiplier = (1 + (this.stage - 1) * 0.45) * (1 + progress * 0.45);
+    const dmgMultiplier = 1 + (this.stage - 1) * 0.30 + progress * 0.20;
     let maxHp = GUARD_BASE_HP;
     let speed = BALANCE.guardBaseSpeed;
     let damage = GUARD_BASE_DAMAGE;
 
     if (type === 'ram') {
-      maxHp = 70 * stageMultiplier;
+      maxHp = 70 * hpMultiplier;
       speed = 105;
-      damage = 14 * stageMultiplier;
+      damage = 14 * dmgMultiplier;
     } else if (type === 'scout' || type === 'flanker') {
-      maxHp = SCOUT_BASE_HP * stageMultiplier;
+      maxHp = SCOUT_BASE_HP * hpMultiplier;
       speed = SCOUT_BASE_SPEED * (1 + (this.stage - 1) * 0.1);
-      damage = SCOUT_BASE_DAMAGE * stageMultiplier;
+      damage = SCOUT_BASE_DAMAGE * dmgMultiplier;
     } else if (type === 'acolyte') {
-      maxHp = ACOLYTE_BASE_HP * stageMultiplier;
+      maxHp = ACOLYTE_BASE_HP * hpMultiplier;
       speed = ACOLYTE_BASE_SPEED * (1 + (this.stage - 1) * 0.08);
-      damage = ACOLYTE_BASE_DAMAGE * stageMultiplier;
+      damage = ACOLYTE_BASE_DAMAGE * dmgMultiplier;
     } else if (type === 'juggernaut') {
-      maxHp = JUGGERNAUT_BASE_HP * stageMultiplier;
+      maxHp = JUGGERNAUT_BASE_HP * hpMultiplier;
       speed = JUGGERNAUT_BASE_SPEED * (1 + (this.stage - 1) * 0.06);
-      damage = JUGGERNAUT_BASE_DAMAGE * stageMultiplier;
+      damage = JUGGERNAUT_BASE_DAMAGE * dmgMultiplier;
     } else if (type === 'commander') {
-      maxHp = COMMANDER_BASE_HP * stageMultiplier * (marshal ? MARSHAL_HP_MULTIPLIER : 1);
-      speed = COMMANDER_BASE_SPEED;
-      damage = COMMANDER_BASE_DAMAGE * stageMultiplier;
+      maxHp = COMMANDER_BASE_HP * hpMultiplier * (marshal ? MARSHAL_HP_MULTIPLIER : 1);
+      speed = marshal ? COMMANDER_BASE_SPEED * 1.25 : COMMANDER_BASE_SPEED;
+      damage = COMMANDER_BASE_DAMAGE * dmgMultiplier;
     } else {
-      maxHp = GUARD_BASE_HP * stageMultiplier;
+      maxHp = GUARD_BASE_HP * hpMultiplier;
       speed = BALANCE.guardBaseSpeed * (1 + (this.stage - 1) * 0.1);
-      damage = GUARD_BASE_DAMAGE * stageMultiplier;
+      damage = GUARD_BASE_DAMAGE * dmgMultiplier;
     }
 
     if (isAltarBoss) {
@@ -1577,7 +1599,7 @@ export class GameScene extends Phaser.Scene {
       const ax = Phaser.Math.Clamp(width / 2 + Math.cos(ang) * (width * 0.44), 60, width - 60);
       const ay = Phaser.Math.Clamp(height / 2 + Math.sin(ang) * (height * 0.40), 92, height - 48);
       const steps = Math.round(dist / 32);
-      this.altarArrow.setPosition(ax, ay).setText(`✦ Алтарь (${steps})`).setVisible(true);
+      this.altarArrow.setPosition(ax, ay).setText(`АЛТАРЬ · ${steps} Ш.`).setVisible(true);
     }
   }
 
@@ -1596,7 +1618,7 @@ export class GameScene extends Phaser.Scene {
     const sprite = this.add.sprite(x, y, 'altar', 0).setDepth(7);
     sprite.play('altar-glow');
     this.altar = { sprite, aura, x, y };
-    this.showAltarToast('✦ ДРЕВНИЙ АЛТАРЬ ПОЯВИЛСЯ', 'Найдите алтарь по указателю на краю экрана', PALETTE.sapphireCss);
+    this.showAltarToast('ДРЕВНИЙ АЛТАРЬ ПОЯВИЛСЯ', 'Найдите алтарь по указателю на краю экрана', PALETTE.sapphireCss);
   }
 
   private triggerAltar(): void {
@@ -1631,19 +1653,26 @@ export class GameScene extends Phaser.Scene {
     const ambushTag = ambushed ? ' · Засада!' : ' · Без засады';
     const outcomes = ['fury', 'wind', 'boss', 'purge', 'sacrifice', 'grace'] as const;
     const pick = outcomes[Math.floor(Math.random() * outcomes.length)];
+    track('altar_activated', {
+      run_id: this.runId,
+      outcome: pick,
+      ambushed,
+      stage: this.stage,
+      elapsed_sec: Math.round(this.runElapsedSec),
+    });
 
     if (pick === 'fury') {
       this.rageBuffLeft = ALTAR_BUFF_DURATION_SEC;
-      this.showAltarToast('⚔ АЛТАРЬ ЯРОСТИ' + ambushTag, '+60% урона и +25% скорости удара на 12 с', PALETTE.goldCss);
+      this.showAltarToast('АЛТАРЬ ЯРОСТИ' + ambushTag, '+60% урона и +25% скорости удара на 12 с', PALETTE.goldCss);
     } else if (pick === 'wind') {
       this.hasteBuffLeft = ALTAR_BUFF_DURATION_SEC;
       this.dashCooldown = 0;
-      this.showAltarToast('✧ АЛТАРЬ ВЕТРА' + ambushTag, '+40% скорости бега и быстрый рывок на 12 с', PALETTE.sapphireCss);
+      this.showAltarToast('АЛТАРЬ ВЕТРА' + ambushTag, '+40% скорости бега и быстрый рывок на 12 с', PALETTE.sapphireCss);
     } else if (pick === 'boss') {
       const bossAngle = Math.random() * Math.PI * 2;
       const bossPos = { x: x + Math.cos(bossAngle) * 180, y: y + Math.sin(bossAngle) * 180 };
       this.spawnSingleEnemy(0.8, false, 'juggernaut', bossPos, true);
-      this.showAltarToast('☠ ИСПЫТАНИЕ ХРАНИТЕЛЯ', 'Одолейте Хранителя алтаря за крупную награду!', PALETTE.crimsonCss);
+      this.showAltarToast('ИСПЫТАНИЕ ХРАНИТЕЛЯ', 'Одолейте Хранителя алтаря за крупную награду!', PALETTE.crimsonCss);
     } else if (pick === 'purge') {
       spawnPixelRing(this, x, y, 240, PALETTE.sapphireBright, 300);
       for (const e of [...this.enemies]) {
@@ -1656,19 +1685,19 @@ export class GameScene extends Phaser.Scene {
       for (let i = 0; i < 5; i++) {
         this.spawnCrystal(x + (Math.random() - 0.5) * 70, y + (Math.random() - 0.5) * 70, 12);
       }
-      this.showAltarToast('✦ АЛТАРЬ ОЧИЩЕНИЯ' + ambushTag, 'Волна света + россыпь кристаллов опыта', PALETTE.sapphireCss);
+      this.showAltarToast('АЛТАРЬ ОЧИЩЕНИЯ' + ambushTag, 'Волна света + россыпь кристаллов опыта', PALETTE.sapphireCss);
     } else if (pick === 'sacrifice') {
       const cost = Math.max(0, Math.min(this.playerHP - 1, Math.round(this.playerHP * 0.15)));
       this.playerHP -= cost;
       this.playerMaxHP += 25;
       this.updateHpUI();
       this.addXP(this.nextLevelXP);
-      this.showAltarToast('🩸 АЛТАРЬ КРОВИ' + ambushTag, `Жертва ${cost} HP -> +25 Макс. HP и новый уровень!`, PALETTE.crimsonCss);
+      this.showAltarToast('АЛТАРЬ КРОВИ' + ambushTag, `Жертва ${cost} HP -> +25 Макс. HP и новый уровень!`, PALETTE.crimsonCss);
     } else {
       this.healPlayer(40);
       spawnHealBurst(this, this.player.x, this.player.y, 40);
       this.shieldBuffLeft = ALTAR_SHIELD_DURATION_SEC;
-      this.showAltarToast('🛡 АЛТАРЬ БЛАГОДАТИ' + ambushTag, '+40 HP и неуязвимость на 6 с', '#7cd182');
+      this.showAltarToast('АЛТАРЬ БЛАГОДАТИ' + ambushTag, '+40 HP и неуязвимость на 6 с', '#7cd182');
     }
   }
 
@@ -1691,10 +1720,10 @@ export class GameScene extends Phaser.Scene {
 
   private updateBuffUI(): void {
     const parts: string[] = [];
-    if (this.rageBuffLeft > 0) parts.push(`⚔ Ярость ${this.rageBuffLeft.toFixed(0)}с`);
-    if (this.hasteBuffLeft > 0) parts.push(`✧ Ветер ${this.hasteBuffLeft.toFixed(0)}с`);
-    if (this.shieldBuffLeft > 0) parts.push(`🛡 Щит ${this.shieldBuffLeft.toFixed(0)}с`);
-    this.buffText.setText(parts.join('  '));
+    if (this.rageBuffLeft > 0) parts.push(`Ярость ${this.rageBuffLeft.toFixed(0)}с`);
+    if (this.hasteBuffLeft > 0) parts.push(`Ветер ${this.hasteBuffLeft.toFixed(0)}с`);
+    if (this.shieldBuffLeft > 0) parts.push(`Щит ${this.shieldBuffLeft.toFixed(0)}с`);
+    this.buffText.setText(parts.join(' · '));
   }
 
   private placeSeal(): void {
@@ -1785,7 +1814,7 @@ export class GameScene extends Phaser.Scene {
     if (enemy.isAltarBoss) {
       this.healPlayer(25);
       spawnHealBurst(this, this.player.x, this.player.y, 25);
-      this.showAltarToast('✦ ХРАНИТЕЛЬ ПОВЕРЖЕН!', '+150 очков, 5 крупных кристаллов и +25 HP', PALETTE.goldCss);
+      this.showAltarToast('ХРАНИТЕЛЬ ПОВЕРЖЕН!', '+150 очков, 5 крупных кристаллов и +25 HP', PALETTE.goldCss);
     }
     if (enemy.type === 'juggernaut' && !this.transitioning) {
       this.triggerJuggernautBlast(enemy.sprite.x, enemy.sprite.y);
@@ -1923,12 +1952,13 @@ export class GameScene extends Phaser.Scene {
       .setScrollFactor(0).setInteractive(); // блокирует клики под меню
     this.upgradeModalContainer.add(bg);
 
-    // Золотой заголовок
-    const title = this.add.text(width / 2, height * 0.15, `✦  УРОВЕНЬ ${this.playerLevel}!  ✦`, pixelTextStyle('34px', PALETTE.goldCss, PALETTE.goldStrokeCss, 5)).setOrigin(0.5);
+    // Золотой заголовок и разделитель
+    const title = this.add.text(width / 2, height * 0.14, `УРОВЕНЬ ${this.playerLevel}`, pixelTextStyle('34px', PALETTE.goldCss, PALETTE.goldStrokeCss, 5)).setOrigin(0.5);
     this.upgradeModalContainer.add(title);
 
-    const subtitle = this.add.text(width / 2, height * 0.23, 'Выберите божественный дар для усиления:', pixelTextStyle('16px', PALETTE.parchment)).setOrigin(0.5);
-    this.upgradeModalContainer.add(subtitle);
+    const subtitle = this.add.text(width / 2, height * 0.22, 'Выберите божественный дар для усиления', pixelTextStyle('15px', PALETTE.parchment)).setOrigin(0.5);
+    const titleDivider = createOrnamentDivider(this, width / 2, height * 0.27, 460);
+    this.upgradeModalContainer.add([subtitle, titleDivider]);
 
 
     // Отрисовка 3 карточек выбора
@@ -1971,18 +2001,19 @@ export class GameScene extends Phaser.Scene {
         wordWrap: { width: cardW - 22 },
       }).setOrigin(0.5);
 
-      // Уровень
-      const lvlText = this.add.text(cx, cy - 12, curLvl === 0 ? '✦ НОВЫЙ ДАР' : `Уровень: ${curLvl} -> ${nextLvl}`, pixelTextStyle('12px', PALETTE.sapphireCss)).setOrigin(0.5);
+      // Уровень и орнаментальный разделитель карточки
+      const lvlText = this.add.text(cx, cy - 14, curLvl === 0 ? 'НОВЫЙ ДАР' : `Уровень: ${curLvl} -> ${nextLvl}`, pixelTextStyle('12px', PALETTE.sapphireCss)).setOrigin(0.5);
+      const cardDivider = createOrnamentDivider(this, cx, cy + 4, cardW - 44, PALETTE.bronzeMuted, PALETTE.gold);
 
       // Описание эффекта
-      const desc = this.add.text(cx, cy + 46, skill.getDescription(nextLvl), {
+      const desc = this.add.text(cx, cy + 52, skill.getDescription(nextLvl), {
         ...pixelTextStyle('12px', PALETTE.parchmentMuted),
         align: 'center',
         wordWrap: { width: cardW - 28 },
         lineSpacing: 5,
       }).setOrigin(0.5);
 
-      this.upgradeModalContainer?.add([cardFrame, cardHit, keyBadge, iconSprite, skillName, lvlText, desc]);
+      this.upgradeModalContainer?.add([cardFrame, cardHit, keyBadge, iconSprite, skillName, lvlText, cardDivider, desc]);
     });
 
     // Клавиши 1, 2, 3 для быстрого выбора с гарантированным снятием обработчика
@@ -2011,6 +2042,13 @@ export class GameScene extends Phaser.Scene {
 
   private selectUpgrade(skillId: string): void {
     this.skills[skillId] = (this.skills[skillId] || 0) + 1;
+    track('upgrade_selected', {
+      run_id: this.runId,
+      skill_id: skillId,
+      level: this.skills[skillId],
+      player_level: this.playerLevel,
+      stage: this.stage,
+    });
 
     // Применение пассивных характеристик
     if (skillId === 'boots') {
@@ -2164,25 +2202,24 @@ export class GameScene extends Phaser.Scene {
     this.pauseModalContainer.add(card);
 
     // 3. Заголовок
-    const title = this.add.text(width / 2 - 48, height / 2 - 255, '⏸  ИГРА НА ПАУЗЕ', pixelTextStyle('26px', PALETTE.goldCss, PALETTE.goldStrokeCss, 4)).setOrigin(0.5);
+    const title = this.add.text(width / 2 - 74, height / 2 - 255, 'ИГРА НА ПАУЗЕ', pixelTextStyle('26px', PALETTE.goldCss, PALETTE.goldStrokeCss, 4)).setOrigin(0.5);
     this.pauseModalContainer.add(title);
 
-    const sub = this.add.text(width / 2, height / 2 - 216, 'Мир заморожен: враги, атаки и таймеры остановлены', pixelTextStyle('12px', PALETTE.parchmentMuted)).setOrigin(0.5);
-    this.pauseModalContainer.add(sub);
+    const sub = this.add.text(width / 2, height / 2 - 218, 'Мир заморожен: враги, атаки и таймеры остановлены', pixelTextStyle('12px', PALETTE.parchmentMuted)).setOrigin(0.5);
+    const pauseDivider = createOrnamentDivider(this, width / 2, height / 2 - 196, cardW - 48, PALETTE.bronzeMuted, PALETTE.gold);
+    this.pauseModalContainer.add([sub, pauseDivider]);
 
     // 4. Сводка текущего забега
-    const statsBox = createPixelPanel(this, width / 2, height / 2 - 152, cardW - 48, 64, PALETTE.panelInner, PALETTE.bronzeMuted, PALETTE.gold, 0.96);
+    const statsBox = createPixelPanel(this, width / 2, height / 2 - 150, cardW - 48, 64, PALETTE.panelInner, PALETTE.bronzeMuted, PALETTE.gold, 0.96);
     this.pauseModalContainer.add(statsBox);
 
-    const min = Math.floor(this.stageTimer / 60);
-    const sec = this.stageTimer % 60;
-    const timeFormatted = `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+    const timeFormatted = this.formatClock(this.stageTimer);
 
     const statsInfo = this.add.text(
       width / 2,
-      height / 2 - 152,
-      `✦ Фаза: ${this.stage}/${TOTAL_STAGES}  |  ⏳ ${timeFormatted}  |  ♥ ${this.playerHP}/${this.playerMaxHP}\n` +
-      `Ур. ${this.playerLevel}  |  💎 ${this.totalCrystals}  |  ⚔ ${this.kills}  |  ★ ${this.score}`,
+      height / 2 - 150,
+      `Фаза: ${this.stage}/${TOTAL_STAGES}  ·  Время: ${timeFormatted}  ·  HP: ${this.playerHP}/${this.playerMaxHP}\n` +
+      `Уровень: ${this.playerLevel}  ·  Осколки: ${this.totalCrystals}  ·  Враги: ${this.kills}  ·  Счёт: ${this.score}`,
       {
         ...pixelTextStyle('12px', PALETTE.parchment),
         align: 'center',
@@ -2212,13 +2249,17 @@ export class GameScene extends Phaser.Scene {
     this.addBalanceControls(this.pauseModalContainer, width / 2 - 264, height / 2 + 42);
 
     // Переключатель звука
-    const soundLabel = () => (sfx.muted ? '🔇 Звук: ВЫКЛ' : '🔊 Звук: ВКЛ');
+    const soundLabel = () => (sfx.muted ? 'ЗВУК: ВЫКЛ' : 'ЗВУК: ВКЛ');
     const soundPanel = createPixelPanel(this, width / 2 + 210, height / 2 - 255, 134, 28, PALETTE.panelInner, PALETTE.bronzeBorder, PALETTE.gold, 0.96);
     const soundBtn = this.add.text(width / 2 + 210, height / 2 - 255, soundLabel(), pixelTextStyle('12px', PALETTE.parchment))
       .setOrigin(0.5);
     const soundHit = this.add.rectangle(width / 2 + 210, height / 2 - 255, 134, 34, 0, 0)
       .setScrollFactor(0).setInteractive({ useHandCursor: true });
-    const refreshSound = () => soundBtn.setText(soundLabel());
+    const refreshSound = () => {
+      soundBtn.setText(soundLabel());
+      soundBtn.setColor(sfx.muted ? PALETTE.parchmentMuted : PALETTE.parchment);
+    };
+    refreshSound();
     sfx.addEventListener('change', refreshSound);
     soundBtn.once('destroy', () => sfx.removeEventListener('change', refreshSound));
     soundHit.on('pointerdown', () => sfx.toggleMute());
@@ -2233,7 +2274,7 @@ export class GameScene extends Phaser.Scene {
     const resumeBtnBg = this.add.rectangle(width / 2, btnY, btnW, btnH, 0x000000, 0)
       .setScrollFactor(0).setInteractive({ useHandCursor: true });
 
-    const resumeBtnText = this.add.text(width / 2, btnY, '▶  ПРОДОЛЖИТЬ (ESC/P)', pixelTextStyle('14px', PALETTE.parchment, '#102614', 3)).setOrigin(0.5);
+    const resumeBtnText = this.add.text(width / 2, btnY, 'ПРОДОЛЖИТЬ (ESC / P)', pixelTextStyle('14px', PALETTE.parchment, '#102614', 3)).setOrigin(0.5);
 
     resumeBtnBg.on('pointerover', () => {
       drawPixelFrame(resumeBtnFrame, width / 2, btnY, btnW, btnH, 0x33633a, PALETTE.gold, PALETTE.goldBright, 1);
@@ -2249,8 +2290,13 @@ export class GameScene extends Phaser.Scene {
       this.resumeGame();
     });
 
-    // Подсказка под кнопкой
-    const bottomHint = this.add.text(width / 2, height / 2 + 281, 'Нажмите ESC или P в любой момент для возврата', pixelTextStyle('11px', PALETTE.parchmentDim)).setOrigin(0.5);
+    // Подсказка под кнопкой и уведомление о телеметрии
+    const bottomHint = this.add.text(
+      width / 2,
+      height / 2 + 281,
+      'ESC / P — возврат  ·  Собирается анонимная игровая статистика (без личных данных)',
+      pixelTextStyle('10px', PALETTE.parchmentDim),
+    ).setOrigin(0.5);
 
     this.pauseModalContainer.add([resumeBtnFrame, resumeBtnBg, resumeBtnText, bottomHint]);
   }
@@ -2261,7 +2307,7 @@ export class GameScene extends Phaser.Scene {
     const rows = [
       { key: 'guardBaseSpeed', label: 'Скорость новых стражей, пикс/с', min: 25, max: 200, step: 5 },
       { key: 'baseSpawnIntervalMs', label: 'Базовый интервал волн, мс', min: 250, max: 1500, step: 50 },
-      { key: 'stage2Score', label: 'Очки для второй фазы', min: 10, max: 140, step: 10 },
+      { key: 'stage2Score', label: 'Очки для второй фазы', min: 60, max: 600, step: 20 },
     ] as const;
 
     rows.forEach(({ key, label, min, max, step }, index) => {
@@ -2357,9 +2403,7 @@ export class GameScene extends Phaser.Scene {
 
     if (this.finalBoss) return;
     this.stageTimer = Math.max(0, this.stageTimer - 1);
-    const min = Math.floor(this.stageTimer / 60);
-    const sec = this.stageTimer % 60;
-    this.timerText.setText(`⏳ ${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`);
+    this.timerText.setText(this.formatClock(this.stageTimer));
 
     if (this.stageTimer === 0 && this.stage > 1) {
       this.advanceStage('time');
@@ -2392,7 +2436,7 @@ export class GameScene extends Phaser.Scene {
     if (this.stage === TOTAL_STAGES) {
       if (!this.finalBoss) {
         this.finalBoss = this.spawnSingleEnemy(1, true);
-        this.timerText.setText('⚔ Босс');
+        this.timerText.setText('БОСС: МАРШАЛ');
         this.updateTargetUI();
       }
       return;
@@ -2401,6 +2445,24 @@ export class GameScene extends Phaser.Scene {
     this.transitioning = true;
     this.telegraphGfx.clear();
     sfx.stageClear();
+
+    if (this.stage === 1 && !this.phase2Tracked) {
+      this.phase2Tracked = true;
+      track('phase_2_reached', {
+        run_id: this.runId,
+        score: this.score,
+        elapsed_sec: Math.round(this.runElapsedSec),
+        reason,
+      });
+    } else if (this.stage === 2 && !this.phase3Tracked) {
+      this.phase3Tracked = true;
+      track('phase_3_reached', {
+        run_id: this.runId,
+        score: this.score,
+        elapsed_sec: Math.round(this.runElapsedSec),
+        reason,
+      });
+    }
     this.seal?.destroy();
     this.seal = null;
 
@@ -2432,8 +2494,8 @@ export class GameScene extends Phaser.Scene {
     const { width, height } = this.scale;
     const nextStage = this.stage + 1;
     const reasonText = reason === 'score'
-      ? `✦ ЦЕЛЬ ВЫПОЛНЕНА (${this.score} ОЧКОВ)! ✦`
-      : '✦ ВРЕМЯ ВЫДЕРЖАНО! ✦';
+      ? `ЦЕЛЬ ДОСТИГНУТА (${this.score} ОЧ.)`
+      : 'ВРЕМЯ ВЫДЕРЖАНО';
 
     // Вспышка и тряска камеры при победе в фазе
     this.cameras.main.flash(350, 255, 255, 255);
@@ -2442,9 +2504,9 @@ export class GameScene extends Phaser.Scene {
     const banner = this.add.container(width / 2, height / 2).setScrollFactor(0).setDepth(85);
     const bg = createPixelPanel(this, 0, 0, 720, 104, 0x1a2e1d, 0x5ca163, PALETTE.gold, 0.97);
 
-    const txt = this.add.text(0, -18, `✦  ФАЗА ${this.stage} ВЫДЕРЖАНА!  ✦`, pixelTextStyle('28px', PALETTE.goldCss, '#102614', 4)).setOrigin(0.5);
+    const txt = this.add.text(0, -18, `ФАЗА ${this.stage} ПРОЙДЕНА`, pixelTextStyle('28px', PALETTE.goldCss, '#102614', 4)).setOrigin(0.5);
 
-    const sub = this.add.text(0, 22, `${reasonText}  Переход к Фазе ${nextStage}...`, pixelTextStyle('14px', PALETTE.parchment, '#102614', 3)).setOrigin(0.5);
+    const sub = this.add.text(0, 22, `${reasonText}  ·  Переход к Фазе ${nextStage}...`, pixelTextStyle('14px', PALETTE.parchment, '#102614', 3)).setOrigin(0.5);
 
     banner.add([bg, txt, sub]);
 
@@ -2452,7 +2514,7 @@ export class GameScene extends Phaser.Scene {
       banner.destroy();
       this.stage++;
       this.stageTimer = WAVE_DURATION_SEC;
-      this.timerText.setText('⏳ 05:30');
+      this.timerText.setText(this.formatClock(WAVE_DURATION_SEC));
       this.updateStageUI();
       this.updateTargetUI();
 
@@ -2574,6 +2636,20 @@ export class GameScene extends Phaser.Scene {
   private endGame(victory: boolean): void {
     this.touch.reset();
     this.transitioning = true;
+    const durationSec = Math.round(this.runElapsedSec);
+    if (!this.gameOverTracked) {
+      this.gameOverTracked = true;
+      track('game_over', {
+        run_id: this.runId,
+        outcome: victory ? 'victory' : 'defeat',
+        stage: this.stage,
+        score: this.score,
+        kills: this.kills,
+        crystals: this.totalCrystals,
+        level: this.playerLevel,
+        duration_sec: durationSec,
+      });
+    }
     if (!victory && this.player.active) {
       this.player.clearTint();
       this.player.play('player-death');
@@ -2585,6 +2661,8 @@ export class GameScene extends Phaser.Scene {
       level: this.playerLevel,
       crystals: this.totalCrystals,
       score: this.score,
+      runId: this.runId,
+      durationSec,
     };
     this.time.delayedCall(700, () => {
       this.scene.start('GameOverScene', data);
@@ -2631,10 +2709,10 @@ export class GameScene extends Phaser.Scene {
     createPixelPanel(this, width / 2, 50, 340, 62, PALETTE.panelDark, PALETTE.bronzeBorder, PALETTE.gold, 0.92)
       .setScrollFactor(0).setDepth(39);
 
-    this.timerText = this.add.text(width / 2, 23, '⏳ 01:00', pixelTextStyle('18px', PALETTE.goldCss, PALETTE.goldStrokeCss, 3))
+    this.timerText = this.add.text(width / 2, 23, this.formatClock(INTRO_RAMP_SEC), pixelTextStyle('18px', PALETTE.goldCss, PALETTE.goldStrokeCss, 3))
       .setOrigin(0.5, 0).setScrollFactor(0).setDepth(40);
 
-    this.stageText = this.add.text(width / 2, 44, '✦ ФАЗА 1/3: ПРОБУЖДЕНИЕ ✦', pixelTextStyle('12px', PALETTE.sapphireCss))
+    this.stageText = this.add.text(width / 2, 44, 'ФАЗА 1/3 · ПРОБУЖДЕНИЕ', pixelTextStyle('12px', PALETTE.sapphireCss))
       .setOrigin(0.5, 0).setScrollFactor(0).setDepth(40);
 
     this.targetText = this.add.text(width / 2, 61, '', pixelTextStyle('10px', PALETTE.goldCss))
@@ -2643,8 +2721,8 @@ export class GameScene extends Phaser.Scene {
     // 4. Счётчик кристаллов, убийств и очков
     createPixelPanel(this, width - 110, 41, 198, 26, PALETTE.panelDark, PALETTE.bronzeBorder, PALETTE.gold, 0.92)
       .setScrollFactor(0).setDepth(39);
-    this.statsText = this.add.text(width - 20, 41, '💎 0 | ⚔ 0 | ★ 0', pixelTextStyle('12px', PALETTE.parchment))
-      .setOrigin(1, 0.5).setScrollFactor(0).setDepth(40);
+    this.statsText = this.add.text(width - 110, 41, 'Кр: 0 | Уб: 0 | Оч: 0', pixelTextStyle('11px', PALETTE.parchment))
+      .setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(40);
 
     // 5. Бронзовая кнопка "ПАУЗА"
     const pauseX = width - 258;
@@ -2653,7 +2731,7 @@ export class GameScene extends Phaser.Scene {
       .setScrollFactor(0).setDepth(41);
     const pauseBtnBg = this.add.rectangle(pauseX, pauseY, 84, 26, 0x000000, 0)
       .setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
-    const pauseBtnText = this.add.text(pauseX, pauseY, '⏸ ПАУЗА', pixelTextStyle('11px', PALETTE.parchment))
+    const pauseBtnText = this.add.text(pauseX, pauseY, 'ПАУЗА', pixelTextStyle('11px', PALETTE.parchment))
       .setOrigin(0.5).setScrollFactor(0).setDepth(42);
 
     pauseBtnBg.on('pointerover', () => {
@@ -2673,10 +2751,11 @@ export class GameScene extends Phaser.Scene {
 
     // 6. Нижняя полоса подсказок
     this.add.rectangle(width / 2, height - 11, width, 22, PALETTE.bgDeep, 0.88).setScrollFactor(0).setDepth(39);
+    const devHint = import.meta.env.DEV ? ' | K: тест (+50)' : '';
     this.add.text(
       width / 2,
       height - 11,
-      window.matchMedia('(any-pointer: coarse)').matches ? 'Ведите пальцем: движение | Удар: атака | Удерживайте Блок для защиты' : 'WASD/Стрелки: бег | ПРОБЕЛ/ЛКМ: удар | X/SHIFT: блок (-70%) | ESC/P: пауза | K: тест (+50)',
+      window.matchMedia('(any-pointer: coarse)').matches ? 'Ведите пальцем: движение | Удар: атака | Удерживайте Блок для защиты' : `WASD/Стрелки: бег | ПРОБЕЛ/ЛКМ: удар | X/SHIFT: блок (-70%) | ESC/P: пауза${devHint}`,
       pixelTextStyle('11px', PALETTE.parchmentMuted),
     ).setOrigin(0.5).setScrollFactor(0).setDepth(40);
 
@@ -2689,9 +2768,15 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5).setScrollFactor(0).setDepth(45).setVisible(false);
   }
 
+  private formatClock(totalSeconds: number): string {
+    const min = Math.floor(totalSeconds / 60);
+    const sec = totalSeconds % 60;
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
+
   private updateStageUI(): void {
     const info = STAGES_INFO[this.stage] || STAGES_INFO[1];
-    this.stageText.setText(`✦ ${info.badge} ✦`);
+    this.stageText.setText(info.badge);
     this.stageText.setColor(info.color);
   }
 
@@ -2725,6 +2810,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateStatsUI(): void {
-    this.statsText.setText(`💎 ${this.totalCrystals} | ⚔ ${this.kills} | ★ ${this.score}`);
+    this.statsText.setText(`Кр: ${this.totalCrystals} | Уб: ${this.kills} | Оч: ${this.score}`);
   }
 }

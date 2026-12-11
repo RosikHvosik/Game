@@ -62,12 +62,14 @@ canvas {
     border: 2px solid #e5c78b; pointer-events: none;
     transform: translate(var(--pad-x, 0px), var(--pad-y, 0px));
   }
-  .touch-actions { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); pointer-events: auto; display: grid; grid-template-columns: repeat(2, minmax(58px, auto)); gap: 5px; }
+  .touch-actions { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); pointer-events: auto; display: grid; grid-template-columns: repeat(2, minmax(58px, auto)); gap: 6px; }
   .touch-actions button {
-    min-height: 44px; font: 700 13px system-ui, sans-serif; color: #f1dec0;
-    border: 1px solid #987a50; border-radius: 6px; background: #332a34; padding: 4px 8px;
+    min-height: 44px; font: 700 12px ui-monospace, "Cascadia Mono", "Courier New", monospace; color: #ede0c8;
+    border: 2px solid #7c6549; border-radius: 0; background: #221e2b; padding: 4px 10px;
+    box-shadow: 0 0 0 2px #0b0a0f, inset 0 2px 0 rgb(255 255 255 / 6%);
+    text-transform: uppercase; letter-spacing: 0.04em;
     touch-action: none;
   }
-  #touch-attack { background: #593538; }
-  .touch-actions button:active, #touch-block.held { background: #66503a; }
+  #touch-attack { background: #4a2026; border-color: #a82832; }
+  .touch-actions button:active, #touch-block.held { background: #564635; border-color: #d4a64a; color: #f0cc7a; }
 }
